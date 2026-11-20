@@ -1868,7 +1868,7 @@ fn channel_nested_error(site: ChannelSite<'_>, signature_subject: &str) -> Error
 /// The JavaScript expression that adapts one command argument for the IPC.
 ///
 /// A `Channel` payload is decoded as messages arrive, so the transform is
-/// registered on the channel itself: `mapChannel` keeps the channel the caller
+/// registered on the channel itself: `__TAURI_MAP_CHANNEL` keeps the channel the caller
 /// passed (and the callback id Rust addresses) intact on released APIs too. Every other
 /// argument is transformed before it is sent.
 fn invoke_argument(
@@ -1889,7 +1889,7 @@ fn invoke_argument(
             semantic_types_runtime_types,
         )
         .map(|transform| jsdoc_transform(transform, "v", jsdoc))
-        .map(|transform| format!("mapChannel({input}, (v) => {transform})"))
+        .map(|transform| format!("__TAURI_MAP_CHANNEL({input}, (v) => {transform})"))
     } else {
         render_result_transform_for_phase(
             dt,
@@ -2076,8 +2076,7 @@ const RESERVED_NDT_NAMES: &[&str] = &[
     "tauriEvents",
     "typedError",
     "makeEvent",
-    "mapChannel",
-    "channelTransform",
+    "__TAURI_MAP_CHANNEL",
 ];
 
 /// Names only the mocks runtime declares, and so only reserved on an export that
@@ -2239,51 +2238,48 @@ const MOCK_CALL_TYPES_JS: &str = r#"/**
 
 // Keep the original channel and its IPC callback. The symbol shares the mapping
 // across generated modules without retaining channels in a global registry.
-const MAP_CHANNEL_IMPL_TS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
-function mapChannel<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
-    const mapped: Channel<T> & {
-        [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T };
-    } = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
-        return channel;
+const MAP_CHANNEL_IMPL_TS: &str = r#"function __TAURI_MAP_CHANNEL<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
+    if (!Object.isExtensible(channel)) {
+        throw new TypeError("tauri-specta: a semantic payload registers its transform on the channel, so the channel cannot be frozen or sealed.");
     }
-    const state = { handler: channel.onmessage, transform };
+    const handler = channel.onmessage;
+    // Drop an earlier mapping so this assignment writes the class's own handler
+    // slot instead of the accessor installed below. Re-registering therefore
+    // replaces the transform rather than stacking another one.
+    Reflect.deleteProperty(channel, "onmessage");
+    const state = { handler, transform };
     channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
     Object.defineProperty(channel, "onmessage", {
         configurable: true,
         get: () => state.handler,
         set: (handler: (value: T) => void) => { state.handler = handler; },
     });
-    Object.defineProperty(channel, channelTransform, { value: state });
     return channel;
 }
 "#;
 
-const MAP_CHANNEL_IMPL_JS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
-/**
+const MAP_CHANNEL_IMPL_JS: &str = r#"/**
  * @template T
  * @param {Channel<T>} channel
  * @param {(value: any) => T} transform
  * @returns {Channel<T>}
  */
-function mapChannel(channel, transform) {
-    /** @type {Channel<T> & { [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T } }} */
-    const mapped = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
-        return channel;
+function __TAURI_MAP_CHANNEL(channel, transform) {
+    if (!Object.isExtensible(channel)) {
+        throw new TypeError("tauri-specta: a semantic payload registers its transform on the channel, so the channel cannot be frozen or sealed.");
     }
-    const state = { handler: channel.onmessage, transform };
+    const handler = channel.onmessage;
+    // Drop an earlier mapping so this assignment writes the class's own handler
+    // slot instead of the accessor installed below. Re-registering therefore
+    // replaces the transform rather than stacking another one.
+    Reflect.deleteProperty(channel, "onmessage");
+    const state = { handler, transform };
     channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
     Object.defineProperty(channel, "onmessage", {
         configurable: true,
         get: () => state.handler,
-        set: (/** @type {(value: T) => void} */ handler) => { state.handler = handler; },
+        set: (handler) => { state.handler = handler; },
     });
-    Object.defineProperty(channel, channelTransform, { value: state });
     return channel;
 }
 "#;

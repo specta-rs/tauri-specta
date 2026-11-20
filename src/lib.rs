@@ -318,15 +318,16 @@
 //! ```
 //!
 //! When a channel's payload contains a [semantic type](#semantic-frontend-types),
-//! the generated binding registers the payload transform on the channel using
-//! the published `onmessage` getter/setter API. The channel id Tauri addresses stays
-//! unchanged. Handlers can be replaced after registration, and repeated registration
-//! replaces rather than stacks transforms. A channel can only carry one deserializer.
-//! The mapping remains attached even when the channel is passed to
-//! a command whose payload has **no transform**. Use a fresh channel when switching
-//! between transformed and untransformed payloads, and do not share a channel
-//! concurrently between commands needing different transforms. Registration adds
-//! properties to the channel, so leave it extensible (do not freeze or seal it).
+//! the generated binding registers the payload transform on the channel you pass,
+//! using the published `onmessage` getter/setter. The channel keeps its identity and
+//! its id, so Tauri addresses the same channel the binding sends. Handlers can be
+//! assigned or replaced at any time, and registering a transform again replaces the
+//! previous one rather than stacking. A channel carries one transform: it stays
+//! attached if the channel is later passed to a command whose payload has **no
+//! transform**, and the last command to register one wins, so give each payload shape
+//! its own channel. Registration adds an `onmessage` property to the channel, so a
+//! frozen or sealed channel is rejected with an error instead of silently skipping the
+//! transform.
 //!
 //! ## Custom types
 //!

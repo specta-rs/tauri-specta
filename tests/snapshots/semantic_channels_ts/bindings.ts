@@ -6,7 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	streamUrls: (channel: Channel<Payload>, options?: InvokeOptions) => __TAURI_INVOKE<void>("stream_urls", { channel: mapChannel(channel, (v) => ({...v,url:new URL(v.url)})) }, options),
+	streamUrls: (channel: Channel<Payload>, options?: InvokeOptions) => __TAURI_INVOKE<void>("stream_urls", { channel: __TAURI_MAP_CHANNEL(channel, (v) => ({...v,url:new URL(v.url)})) }, options),
 	plainUrls: (channel: Channel<PlainPayload>, options?: InvokeOptions) => __TAURI_INVOKE<void>("plain_urls", { channel }, options),
 };
 
@@ -58,24 +58,22 @@ export type PlainPayload = {
 export type SemanticUrl = URL;
 
 /* Tauri Specta runtime */
-const channelTransform = Symbol.for("tauri-specta.channelTransform");
-function mapChannel<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
-    const mapped: Channel<T> & {
-        [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T };
-    } = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
-        return channel;
+function __TAURI_MAP_CHANNEL<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
+    if (!Object.isExtensible(channel)) {
+        throw new TypeError("tauri-specta: a semantic payload registers its transform on the channel, so the channel cannot be frozen or sealed.");
     }
-    const state = { handler: channel.onmessage, transform };
+    const handler = channel.onmessage;
+    // Drop an earlier mapping so this assignment writes the class's own handler
+    // slot instead of the accessor installed below. Re-registering therefore
+    // replaces the transform rather than stacking another one.
+    Reflect.deleteProperty(channel, "onmessage");
+    const state = { handler, transform };
     channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
     Object.defineProperty(channel, "onmessage", {
         configurable: true,
         get: () => state.handler,
         set: (handler: (value: T) => void) => { state.handler = handler; },
     });
-    Object.defineProperty(channel, channelTransform, { value: state });
     return channel;
 }
 
