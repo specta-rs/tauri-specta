@@ -93,6 +93,6 @@ specta-util = { version = "0.0.15" }
 # (`ipc::Request`/`Response` Specta impls) and #15326 (command introspection), both
 # of which are unreleased. Tauri Specta cannot be released until Tauri ships them in
 # a minor; swap these for the published version then.
-tauri = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
-tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
-tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
+tauri = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
+tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
+tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }

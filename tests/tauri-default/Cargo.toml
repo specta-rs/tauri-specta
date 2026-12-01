@@ -20,6 +20,6 @@ serde = { version = "1", features = ["derive"] }
 # but unreleased. Remove this patch once Tauri ships it (and bump the tauri
 # requirement), which also restores the "released crates.io Tauri" guarantee here.
 [patch.crates-io]
-tauri = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
-tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
-tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "61a3537e040f1f5feb59a3892f061cef545da2c8" }
+tauri = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
+tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
+tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
