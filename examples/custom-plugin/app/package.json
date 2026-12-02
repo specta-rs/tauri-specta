@@ -12,15 +12,15 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@solidjs/web": "^2.0.3",
-    "@tauri-apps/api": "^2.12.5",
-    "solid-js": "^2.0.3",
+    "@solidjs/web": "^2.0.4",
+    "@tauri-apps/api": "^2.13.0",
+    "solid-js": "^2.0.4",
     "tauri-specta-custom-plugin": "workspace:*"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "^3.0.1",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.0"
   }
 }
