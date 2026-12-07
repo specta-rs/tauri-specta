@@ -14,7 +14,6 @@ use specta::{
 };
 use specta_serde::Phase;
 use specta_typescript::{Error, Exporter, FrameworkExporter, Layout, semantic};
-use specta_util::Remapper;
 
 use crate::name::{resolve_tauri_command_name, resolve_tauri_event_name};
 use crate::{BuilderConfiguration, ErrorHandlingMode, LanguageExt};
@@ -174,14 +173,13 @@ fn runtime(
     typed_error_assertion: &str,
     make_event_impl: &str,
 ) -> Result<Cow<'static, str>, Error> {
+    let standins = IpcStandins::find(exporter.types);
     let enabled_commands = !cfg.commands.is_empty();
     let has_user_events = !cfg.events.is_empty();
-    let is_raw_request_used = cfg.commands.iter().any(|command| {
-        command
-            .args
-            .iter()
-            .any(|arg| is_ipc_type(&arg.ty, exporter.types, "TAURI_REQUEST"))
-    });
+    let is_raw_request_used = cfg
+        .commands
+        .iter()
+        .any(|command| command.args.iter().any(|arg| standins.is_request(&arg.ty)));
     // `mockCommands` is not only a command stub: the `mockIPC` it installs is also what
     // enables Tauri's event mock, so it has something to do even when there are no
     // commands and no user events. The accessors for Tauri's own events are always
@@ -203,7 +201,7 @@ fn runtime(
     let mut needs_channel_mapping = false;
     // Command types are rendered again for the mock handler signature, so the commands'
     // renders are kept around until the mocks are written.
-    let mut rendered_types = RenderedReferences::default();
+    let mut rendered_types = RenderedReferences::new(&standins);
 
     if let Some((ndt, name)) = exporter
         .types
@@ -264,14 +262,14 @@ fn runtime(
     // register for `tauri::ipc::Channel`, so a graph without one cannot contain a channel
     // anywhere. That makes the walks below no-ops for most exports, which is worth checking
     // for once rather than traversing every type and signature to discover.
-    let has_channel_standin = exporter.types.into_unsorted_iter().any(is_channel_ndt);
+    let has_channel_standin = standins.channel.is_some();
 
     // A `Channel` is only usable as a whole command argument or result. Anywhere else it
     // renders as a bare reference name with no definition, so fail the export rather than
     // emitting bindings that don't type-check. This runs for both the TypeScript and JSDoc
     // exporters because it is part of the shared runtime path.
     if has_channel_standin {
-        validate_channel_placement(cfg, exporter.types)?;
+        validate_channel_placement(cfg, &standins, exporter.types)?;
     }
 
     let is_channel_used = has_channel_standin
@@ -280,9 +278,9 @@ fn runtime(
             command
                 .args
                 .iter()
-                .any(|arg| is_channel_type(&arg.ty, exporter.types))
+                .any(|arg| standins.is_channel(&arg.ty))
                 // Check if result contains a Channel
-                || command.result.as_ref().is_some_and(|dt| is_channel_type(dt, exporter.types))
+                || command.result.as_ref().is_some_and(|dt| standins.is_channel(dt))
         });
     let has_typed_error = enabled_commands
         && cfg.error_handling != ErrorHandlingMode::Throw
@@ -355,7 +353,7 @@ fn runtime(
             let named_args = command
                 .args
                 .iter()
-                .filter(|arg| !is_ipc_type(&arg.ty, exporter.types, "TAURI_REQUEST"))
+                .filter(|arg| !standins.is_request(&arg.ty))
                 .collect::<Vec<_>>();
             let raw_request = named_args.len() != command.args.len();
             // A payload object cannot carry two independent values under the same key.
@@ -392,10 +390,7 @@ fn runtime(
                 reserved_names.push("typedError");
             }
             if cfg.semantic_types.is_some()
-                && command
-                    .args
-                    .iter()
-                    .any(|arg| is_channel_type(&arg.ty, exporter.types))
+                && command.args.iter().any(|arg| standins.is_channel(&arg.ty))
             {
                 reserved_names.push("mapChannel");
             }
@@ -413,7 +408,7 @@ fn runtime(
                 for ((_, ty), arg) in arguments
                     .iter()
                     .zip(&command.args)
-                    .filter(|(_, arg)| !is_ipc_type(&arg.ty, exporter.types, "TAURI_REQUEST"))
+                    .filter(|(_, arg)| !standins.is_request(&arg.ty))
                 {
                     if !fields.is_empty() {
                         fields.push_str("; ");
@@ -483,11 +478,12 @@ fn runtime(
                         &input,
                         &arg.ty,
                         &exporter,
+                        &standins,
                         cfg,
                         semantic_types_runtime_types,
                         jsdoc,
                     ) {
-                        needs_channel_mapping |= is_channel_type(&arg.ty, exporter.types);
+                        needs_channel_mapping |= standins.is_channel(&arg.ty);
                         if !fields.is_empty() {
                             fields.push_str(", ");
                         }
@@ -524,12 +520,12 @@ fn runtime(
                         param,
                         &arg.ty,
                         &exporter,
+                        &standins,
                         cfg,
                         semantic_types_runtime_types,
                         jsdoc,
                     );
-                    needs_channel_mapping |=
-                        value.is_some() && is_channel_type(&arg.ty, exporter.types);
+                    needs_channel_mapping |= value.is_some() && standins.is_channel(&arg.ty);
 
                     match value {
                         None if key == param => invoke_args.push_str(param),
@@ -872,6 +868,7 @@ fn runtime(
                 Phase::Serialize,
                 Phase::Deserialize,
                 &exporter,
+                &standins,
                 cfg,
                 semantic_types_runtime_types,
             )?;
@@ -880,6 +877,7 @@ fn runtime(
                 Phase::Deserialize,
                 Phase::Serialize,
                 &exporter,
+                &standins,
                 cfg,
                 semantic_types_runtime_types,
             )?;
@@ -1149,6 +1147,7 @@ fn runtime(
             cfg,
             &accessors,
             &exporter,
+            &standins,
             semantic_types_runtime_types,
             jsdoc,
             &mut rendered_types,
@@ -1500,9 +1499,10 @@ fn mock_handlers_declaration(
     cfg: &BuilderConfiguration,
     accessors: &[Cow<'_, str>],
     exporter: &FrameworkExporter,
+    standins: &IpcStandins,
     semantic_types_runtime_types: &Types,
     jsdoc: bool,
-    rendered_types: &mut RenderedReferences,
+    rendered_types: &mut RenderedReferences<'_>,
 ) -> Result<String, Error> {
     let mut handlers = Vec::new();
 
@@ -1511,6 +1511,7 @@ fn mock_handlers_declaration(
         let (arguments, result) = mock_handler_signature(
             command,
             exporter,
+            standins,
             cfg,
             semantic_types_runtime_types,
             rendered_types,
@@ -1566,7 +1567,7 @@ fn command_arguments(
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
     reserved_names: &[&str],
-    rendered_types: &mut RenderedReferences,
+    rendered_types: &mut RenderedReferences<'_>,
 ) -> Result<Vec<(String, String)>, Error> {
     let mut arguments = Vec::with_capacity(command.args.len());
     for arg in &command.args {
@@ -1668,11 +1669,18 @@ fn is_reserved_parameter_name(name: &str) -> bool {
 fn mock_handler_signature(
     command: &crate::Command,
     exporter: &FrameworkExporter,
+    standins: &IpcStandins,
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
-    rendered_types: &mut RenderedReferences,
+    rendered_types: &mut RenderedReferences<'_>,
 ) -> Result<(String, String), Error> {
-    validate_mock_transforms(command, exporter, cfg, semantic_types_runtime_types)?;
+    validate_mock_transforms(
+        command,
+        exporter,
+        standins,
+        cfg,
+        semantic_types_runtime_types,
+    )?;
 
     // A handler is called with the invoke payload, so its keys are the payload keys
     // rather than the camelCased names the generated accessor uses.
@@ -1757,6 +1765,7 @@ fn mock_handler_signature(
 fn validate_mock_transforms(
     command: &crate::Command,
     exporter: &FrameworkExporter,
+    standins: &IpcStandins,
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
 ) -> Result<(), Error> {
@@ -1786,7 +1795,7 @@ fn validate_mock_transforms(
     for arg in &command.args {
         // A channel's payload is transformed as messages arrive, so either way the handler
         // sees the `Channel<T>` it declares.
-        if channel_generic_type(&arg.ty, exporter.types).is_some() {
+        if standins.channel_payload(&arg.ty).is_some() {
             continue;
         }
 
@@ -1924,48 +1933,19 @@ struct SpectaFormat {
     semantic_types: Option<semantic::Configuration>,
     /// Whether the unused `std` `Result` definition has to be dropped from the graph.
     hide_std_result: bool,
-    /// `None` unless bigints are cast to `number`. Remapping without rules just walks the
-    /// type graph, so leaving it out keeps the default export from paying for it.
-    remapper: Option<&'static Remapper>,
-    /// The left-hand sides of `remapper`'s rules, so `is_remappable` can tell a subtree
-    /// no rule matches apart without cloning it for the walk.
-    remap_sources: &'static [DataType],
+    /// `None` unless bigints are cast to `number`. Walking the type graph with no rule to
+    /// apply only costs time, so leaving it out keeps the default export from paying for it.
+    bigint_rules: Option<&'static BigintRules>,
 }
 
 impl SpectaFormat {
     fn new(cfg: &BuilderConfiguration) -> Self {
-        let (remapper, remap_sources) = if cfg.dangerously_cast_bigints_to_number {
-            let (remapper, sources) = bigint_remap_rules();
-            (Some(remapper), sources)
-        } else {
-            (None, &[] as &'static [DataType])
-        };
-
         Self {
             disable_serde_phases: cfg.disable_serde_phases,
             semantic_types: cfg.semantic_types.clone(),
             hide_std_result: !std_result_is_used(cfg, &cfg.types),
-            remapper,
-            remap_sources,
+            bigint_rules: cfg.dangerously_cast_bigints_to_number.then(bigint_rules),
         }
-    }
-
-    /// Whether a remap rule can match anywhere inside `dt`.
-    ///
-    /// Rules match datatypes structurally, so a subtree no rule matches would be walked
-    /// and cloned for nothing.
-    fn is_remappable(&self, dt: &DataType) -> bool {
-        self.remap_sources.iter().any(|from| from == dt)
-            || match dt {
-                DataType::List(list) => self.is_remappable(&list.ty),
-                DataType::Map(map) => {
-                    self.is_remappable(map.key_ty()) || self.is_remappable(map.value_ty())
-                }
-                DataType::Tuple(tuple) => tuple.elements.iter().any(|dt| self.is_remappable(dt)),
-                DataType::Nullable(inner) => self.is_remappable(inner),
-                DataType::Intersection(types) => types.iter().any(|dt| self.is_remappable(dt)),
-                _ => false,
-            }
     }
 }
 
@@ -1989,14 +1969,19 @@ impl Format for SpectaFormat {
             }
         });
 
-        Ok(match (&self.semantic_types, &self.remapper) {
-            (Some(semantic_types), Some(remapper)) => {
-                Cow::Owned(remapper.remap_types(semantic_types.apply_types(&types).into_owned()))
+        Ok(match (&self.semantic_types, self.bigint_rules) {
+            (Some(semantic_types), Some(rules)) => {
+                let mut types = semantic_types.apply_types(&types).into_owned();
+                cast_bigints(&mut types, rules);
+                Cow::Owned(types)
             }
             (Some(semantic_types), None) => {
                 Cow::Owned(semantic_types.apply_types(&types).into_owned())
             }
-            (None, Some(remapper)) => Cow::Owned(remapper.remap_types(types.into_owned())),
+            (None, Some(rules)) => {
+                cast_bigints(types.to_mut(), rules);
+                types
+            }
             (None, None) => types,
         })
     }
@@ -2016,8 +2001,12 @@ impl Format for SpectaFormat {
         // The format hook only lends its output for as long as `self`, so the exporter
         // would clone whatever this returns; hand it the value instead of a borrow.
         if is_serde_inert(dt) {
-            return Ok(Cow::Owned(match &self.remapper {
-                Some(remapper) if self.is_remappable(dt) => remapper.remap_dt(dt.clone()),
+            return Ok(Cow::Owned(match self.bigint_rules {
+                Some(rules) if contains_bigint(dt, rules) => {
+                    let mut dt = dt.clone();
+                    cast_bigint(&mut dt, rules);
+                    dt
+                }
                 _ => dt.clone(),
             }));
         }
@@ -2028,49 +2017,196 @@ impl Format for SpectaFormat {
             specta_serde::PhasesFormat.map_type(types, dt)?
         };
 
-        Ok(match &self.remapper {
-            Some(remapper) => Cow::Owned(remapper.remap_dt(dt.into_owned())),
+        Ok(match self.bigint_rules {
+            Some(rules) => {
+                let mut dt = dt.into_owned();
+                cast_bigint(&mut dt, rules);
+                Cow::Owned(dt)
+            }
             None => dt,
         })
     }
 }
 
-/// The rules that render the BigInt-style integer types as a TypeScript `number`.
+/// The definitions the BigInt-style integers are matched against and replaced with.
 ///
 /// They are the same for every export, and building them resolves two type definitions
-/// into a throwaway `Types` collection, so they are built once per process. Returns the
-/// remapper and the left-hand sides of its rules.
-fn bigint_remap_rules() -> (&'static Remapper, &'static [DataType]) {
-    static RULES: OnceLock<(Remapper, Vec<DataType>)> = OnceLock::new();
+/// into a throwaway `Types` collection, so they are built once per process.
+#[derive(Debug)]
+struct BigintRules {
+    /// The `specta_typescript::Number` definition every integer is replaced with.
+    number: DataType,
+    /// The `specta_typescript::BigInt` definition, matched like the primitives.
+    bigint: DataType,
+}
 
-    let (remapper, sources) = RULES.get_or_init(|| {
+fn bigint_rules() -> &'static BigintRules {
+    static RULES: OnceLock<BigintRules> = OnceLock::new();
+
+    RULES.get_or_init(|| {
         // Creating a virtual `Types` here is a bad pattern but given we know Specta doesn't use it, it's safe.
         let mut types = Types::default();
-        let number = <specta_typescript::Number as Type>::definition(&mut types);
-        let rules = [
-            (DataType::Primitive(Primitive::usize), number.clone()),
-            (DataType::Primitive(Primitive::isize), number.clone()),
-            (DataType::Primitive(Primitive::u64), number.clone()),
-            (DataType::Primitive(Primitive::i64), number.clone()),
-            (DataType::Primitive(Primitive::u128), number.clone()),
-            (DataType::Primitive(Primitive::i128), number.clone()),
-            (
-                <specta_typescript::BigInt as Type>::definition(&mut types),
-                number,
-            ),
-        ];
-
-        let mut mapper = Remapper::new();
-        let mut sources = Vec::with_capacity(rules.len());
-        for (from, to) in rules {
-            mapper = mapper.rule(from.clone(), to);
-            sources.push(from);
+        BigintRules {
+            number: <specta_typescript::Number as Type>::definition(&mut types),
+            bigint: <specta_typescript::BigInt as Type>::definition(&mut types),
         }
+    })
+}
 
-        (mapper, sources)
+/// Whether `dt` is one of the integers a TypeScript `number` is rendered for.
+fn is_bigint(dt: &DataType, rules: &BigintRules) -> bool {
+    match dt {
+        DataType::Primitive(primitive) => matches!(
+            primitive,
+            Primitive::usize
+                | Primitive::isize
+                | Primitive::u64
+                | Primitive::i64
+                | Primitive::u128
+                | Primitive::i128
+        ),
+        DataType::Reference(Reference::Opaque(_)) => dt == &rules.bigint,
+        _ => false,
+    }
+}
+
+/// Replace every BigInt-style integer in `dt` with the `number` definition, in place.
+///
+/// This is `specta_util::Remapper`'s crawl with its rules baked in: a node is matched
+/// before its children are visited, and a replacement is an opaque reference with nothing
+/// below it, so a match ends the walk down that branch. Doing the substitution directly
+/// avoids the remapper's per-node rule bookkeeping and its copy of the whole graph.
+fn cast_bigint(dt: &mut DataType, rules: &BigintRules) {
+    if is_bigint(dt, rules) {
+        *dt = rules.number.clone();
+        return;
+    }
+
+    match dt {
+        DataType::Primitive(_)
+        | DataType::Generic(_)
+        | DataType::Reference(Reference::Opaque(_)) => {}
+        DataType::List(list) => cast_bigint(&mut list.ty, rules),
+        DataType::Map(map) => {
+            cast_bigint(map.key_ty_mut(), rules);
+            cast_bigint(map.value_ty_mut(), rules);
+        }
+        DataType::Struct(s) => cast_bigint_fields(&mut s.fields, rules),
+        DataType::Enum(e) => {
+            for (_, variant) in &mut e.variants {
+                cast_bigint_fields(&mut variant.fields, rules);
+            }
+        }
+        DataType::Tuple(tuple) => {
+            for dt in &mut tuple.elements {
+                cast_bigint(dt, rules);
+            }
+        }
+        DataType::Nullable(dt) => cast_bigint(dt, rules),
+        DataType::Intersection(types) => {
+            for dt in types {
+                cast_bigint(dt, rules);
+            }
+        }
+        DataType::Reference(Reference::Named(reference)) => match &mut reference.inner {
+            NamedReferenceType::Recursive(_) => {}
+            NamedReferenceType::Inline { dt, .. } => cast_bigint(dt, rules),
+            NamedReferenceType::Reference { generics, .. } => {
+                for (_, dt) in generics {
+                    cast_bigint(dt, rules);
+                }
+            }
+        },
+    }
+}
+
+fn cast_bigint_fields(fields: &mut Fields, rules: &BigintRules) {
+    match fields {
+        Fields::Unit => {}
+        Fields::Unnamed(fields) => {
+            for field in &mut fields.fields {
+                if let Some(dt) = &mut field.ty {
+                    cast_bigint(dt, rules);
+                }
+            }
+        }
+        Fields::Named(fields) => {
+            for (_, field) in &mut fields.fields {
+                if let Some(dt) = &mut field.ty {
+                    cast_bigint(dt, rules);
+                }
+            }
+        }
+    }
+}
+
+/// Replace the bigints in every definition in `types`, including generic defaults, in place.
+fn cast_bigints(types: &mut Types, rules: &BigintRules) {
+    types.iter_mut(|ndt| {
+        // `to_mut` copies the parameter list, so only a type that declares a default pays
+        // for it; a definition of a bare `T` or `U` has no type to remap.
+        if ndt.generics.iter().any(|generic| generic.default.is_some()) {
+            for generic in ndt.generics.to_mut() {
+                if let Some(default) = &mut generic.default {
+                    cast_bigint(default, rules);
+                }
+            }
+        }
+        if let Some(dt) = &mut ndt.ty {
+            cast_bigint(dt, rules);
+        }
     });
+}
 
-    (remapper, sources)
+/// Whether a bigint appears anywhere inside `dt`.
+///
+/// Rules match nodes structurally, so a subtree no rule matches would be walked and
+/// cloned for nothing. This follows the same shapes as [`cast_bigint`].
+fn contains_bigint(dt: &DataType, rules: &BigintRules) -> bool {
+    if is_bigint(dt, rules) {
+        return true;
+    }
+
+    match dt {
+        DataType::Primitive(_)
+        | DataType::Generic(_)
+        | DataType::Reference(Reference::Opaque(_)) => false,
+        DataType::List(list) => contains_bigint(&list.ty, rules),
+        DataType::Map(map) => {
+            contains_bigint(map.key_ty(), rules) || contains_bigint(map.value_ty(), rules)
+        }
+        DataType::Struct(s) => fields_contain_bigint(&s.fields, rules),
+        DataType::Enum(e) => e
+            .variants
+            .iter()
+            .any(|(_, variant)| fields_contain_bigint(&variant.fields, rules)),
+        DataType::Tuple(tuple) => tuple.elements.iter().any(|dt| contains_bigint(dt, rules)),
+        DataType::Nullable(dt) => contains_bigint(dt, rules),
+        DataType::Intersection(types) => types.iter().any(|dt| contains_bigint(dt, rules)),
+        DataType::Reference(Reference::Named(reference)) => match &reference.inner {
+            NamedReferenceType::Recursive(_) => false,
+            NamedReferenceType::Inline { dt, .. } => contains_bigint(dt, rules),
+            NamedReferenceType::Reference { generics, .. } => {
+                generics.iter().any(|(_, dt)| contains_bigint(dt, rules))
+            }
+        },
+    }
+}
+
+fn fields_contain_bigint(fields: &Fields, rules: &BigintRules) -> bool {
+    match fields {
+        Fields::Unit => false,
+        Fields::Unnamed(fields) => fields
+            .fields
+            .iter()
+            .filter_map(|field| field.ty.as_ref())
+            .any(|dt| contains_bigint(dt, rules)),
+        Fields::Named(fields) => fields
+            .fields
+            .iter()
+            .filter_map(|(_, field)| field.ty.as_ref())
+            .any(|dt| contains_bigint(dt, rules)),
+    }
 }
 
 /// Whether `specta_serde` can neither rewrite nor reject `dt`.
@@ -2281,13 +2417,83 @@ fn is_channel_ndt(ndt: &NamedDataType) -> bool {
     ndt.name == "TAURI_CHANNEL" && ndt.module_path.starts_with("tauri::")
 }
 
-fn is_ipc_type(dt: &DataType, types: &Types, name: &str) -> bool {
-    let DataType::Reference(Reference::Named(reference)) = dt else {
-        return false;
-    };
-    types
-        .get(reference)
-        .is_some_and(|ndt| ndt.name == name && ndt.module_path.starts_with("tauri::"))
+/// The stand-in definitions Tauri's derives register for its IPC types, resolved once per
+/// export.
+///
+/// Every command argument and result is checked against them several times, and going
+/// through `Types::get` hashes the reference and compares its name and module path on
+/// each check. Resolving the definitions up front turns a check into a comparison of the
+/// reference's identity, and a graph without them short-circuits on `None` before it even
+/// looks at the datatype.
+#[derive(Debug, Default)]
+struct IpcStandins {
+    request: Option<Reference>,
+    response: Option<Reference>,
+    channel: Option<Reference>,
+}
+
+impl IpcStandins {
+    /// Find the stand-ins in an already formatted graph.
+    ///
+    /// The definitions are hidden by [`SpectaFormat::map_types`] - their `ty` is dropped so
+    /// they are never exported - but they stay in the collection, which is where the
+    /// reference to each one comes from. Their identity is what the checks below compare.
+    fn find(types: &Types) -> Self {
+        let mut standins = Self::default();
+        for ndt in types.into_unsorted_iter() {
+            let slot = match ndt.name.as_ref() {
+                "TAURI_REQUEST" => &mut standins.request,
+                "TAURI_RESPONSE" => &mut standins.response,
+                _ if is_channel_ndt(ndt) => &mut standins.channel,
+                _ => continue,
+            };
+            if slot.is_none() && ndt.module_path.starts_with("tauri::") {
+                *slot = Some(ndt.reference(Vec::new()));
+            }
+        }
+        standins
+    }
+
+    /// Whether `dt` is the raw IPC request stand-in.
+    fn is_request(&self, dt: &DataType) -> bool {
+        is_reference_to(dt, self.request.as_ref())
+    }
+
+    /// Whether `dt` is the raw IPC response stand-in.
+    fn is_response(&self, dt: &DataType) -> bool {
+        is_reference_to(dt, self.response.as_ref())
+    }
+
+    /// Whether `dt` is a `Channel`.
+    fn is_channel(&self, dt: &DataType) -> bool {
+        is_reference_to(dt, self.channel.as_ref())
+    }
+
+    /// The payload type of the `Channel` `dt` is, if it names one.
+    fn channel_payload<'a>(&self, dt: &'a DataType) -> Option<&'a DataType> {
+        if !self.is_channel(dt) {
+            return None;
+        }
+        let DataType::Reference(Reference::Named(reference)) = dt else {
+            return None;
+        };
+        match &reference.inner {
+            NamedReferenceType::Reference { generics, .. } => generics.first().map(|(_, dt)| dt),
+            NamedReferenceType::Inline { .. } | NamedReferenceType::Recursive(_) => None,
+        }
+    }
+}
+
+/// Whether `dt` refers to the named type `standin` points at.
+///
+/// Generic arguments are deliberately ignored: they change what the type holds, not which
+/// type it is, so a `Channel<i32>` and a `Channel<String>` both match the `Channel`
+/// stand-in.
+fn is_reference_to(dt: &DataType, standin: Option<&Reference>) -> bool {
+    match (dt, standin) {
+        (DataType::Reference(reference), Some(standin)) => reference.ty_eq(standin),
+        _ => false,
+    }
 }
 
 /// Whether `ndt` is one of the stand-in definitions Tauri's derives register for its IPC
@@ -2298,24 +2504,6 @@ fn is_ipc_type(dt: &DataType, types: &Types, name: &str) -> bool {
 fn is_ipc_standin(ndt: &NamedDataType) -> bool {
     matches!(ndt.name.as_ref(), "TAURI_REQUEST" | "TAURI_RESPONSE")
         && ndt.module_path.starts_with("tauri::")
-}
-
-fn is_channel_type(dt: &DataType, types: &Types) -> bool {
-    channel_generic_type(dt, types).is_some()
-}
-
-fn channel_generic_type<'a>(dt: &'a DataType, types: &Types) -> Option<&'a DataType> {
-    let DataType::Reference(Reference::Named(r)) = dt else {
-        return None;
-    };
-    let ndt = types.get(r)?;
-    if !is_channel_ndt(ndt) {
-        return None;
-    }
-    match &r.inner {
-        NamedReferenceType::Reference { generics, .. } => generics.first().map(|(_, dt)| dt),
-        NamedReferenceType::Inline { .. } | NamedReferenceType::Recursive(_) => None,
-    }
 }
 
 /// Where a `Channel` was found in a position Tauri can't use it.
@@ -2413,7 +2601,11 @@ fn fields_nested_channel<'a>(
 }
 
 /// Reject `Channel`s that aren't the whole command argument or result.
-fn validate_channel_placement(cfg: &BuilderConfiguration, types: &Types) -> Result<(), Error> {
+fn validate_channel_placement(
+    cfg: &BuilderConfiguration,
+    standins: &IpcStandins,
+    types: &Types,
+) -> Result<(), Error> {
     // Covers events, `Builder::typ`, and command results that are named types: a channel
     // anywhere in a definition renders as an undefined reference name.
     for ndt in types.into_unsorted_iter() {
@@ -2427,6 +2619,7 @@ fn validate_channel_placement(cfg: &BuilderConfiguration, types: &Types) -> Resu
         for arg in &command.args {
             validate_channel_signature_datatype(
                 &arg.ty,
+                standins,
                 types,
                 &format!(
                     "argument '{}' of command '{}'",
@@ -2438,6 +2631,7 @@ fn validate_channel_placement(cfg: &BuilderConfiguration, types: &Types) -> Resu
         if let Some(dt) = command.result.as_ref() {
             validate_channel_signature_datatype(
                 dt,
+                standins,
                 types,
                 &format!("the result of command '{}'", command.name.as_ref()),
             )?;
@@ -2449,6 +2643,7 @@ fn validate_channel_placement(cfg: &BuilderConfiguration, types: &Types) -> Resu
     for (name, (_, reference)) in cfg.events.iter() {
         validate_channel_signature_datatype(
             &DataType::Reference(reference.clone()),
+            standins,
             types,
             &format!("event '{name}'"),
         )?;
@@ -2459,12 +2654,13 @@ fn validate_channel_placement(cfg: &BuilderConfiguration, types: &Types) -> Resu
 
 fn validate_channel_signature_datatype(
     dt: &DataType,
+    standins: &IpcStandins,
     types: &Types,
     subject: &str,
 ) -> Result<(), Error> {
     // A channel is allowed as the whole argument or result, but its payload is plain
     // serialized data so a channel can't hide in there either.
-    if let Some(payload) = channel_generic_type(dt, types) {
+    if let Some(payload) = standins.channel_payload(dt) {
         let mut visited = BTreeSet::new();
         if let Some(site) = find_nested_channel(payload, types, None, &mut visited) {
             return Err(channel_nested_error(site, subject));
@@ -2505,11 +2701,12 @@ fn invoke_argument(
     input: &str,
     dt: &DataType,
     exporter: &FrameworkExporter,
+    standins: &IpcStandins,
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
     jsdoc: bool,
 ) -> Option<String> {
-    if let Some(payload) = channel_generic_type(dt, exporter.types) {
+    if let Some(payload) = standins.channel_payload(dt) {
         render_result_transform_for_phase(
             payload,
             Phase::Deserialize,
@@ -2624,15 +2821,24 @@ fn has_semantic_type_for_phase(
 /// Without semantic types the text depends only on the datatype and the serde phase, so
 /// earlier renders can be reused. A semantic rule can reshape a type at its use site, which
 /// is why that configuration keeps rendering from scratch.
-#[derive(Default)]
-struct RenderedReferences {
+struct RenderedReferences<'a> {
+    /// The stand-ins of the graph being rendered, which decide when a reference renders
+    /// as something other than its name.
+    standins: &'a IpcStandins,
     /// One entry per distinct datatype and phase. Looked up linearly because an export has
     /// few distinct types, and a hit costs a string copy instead of a render. The key is
     /// copied once when inserted rather than once per lookup.
     entries: Vec<(DataType, Phase, String)>,
 }
 
-impl RenderedReferences {
+impl<'a> RenderedReferences<'a> {
+    fn new(standins: &'a IpcStandins) -> Self {
+        Self {
+            standins,
+            entries: Vec::new(),
+        }
+    }
+
     fn render(
         &mut self,
         dt: &DataType,
@@ -2658,6 +2864,7 @@ impl RenderedReferences {
             serde_phase,
             semantic_type_phase,
             exporter,
+            self.standins,
             cfg,
             semantic_types_runtime_types,
         )?;
@@ -2676,6 +2883,7 @@ fn render_reference_dt_for_phase(
     serde_phase: Phase,
     semantic_type_phase: Phase,
     exporter: &FrameworkExporter,
+    standins: &IpcStandins,
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
 ) -> Result<String, Error> {
@@ -2690,7 +2898,7 @@ fn render_reference_dt_for_phase(
     .and_then(|(dt, _)| dt)
     .unwrap_or(dt);
 
-    render_reference_dt(&dt, exporter)
+    render_reference_dt(&dt, exporter, standins)
 }
 
 fn apply_semantic_type_for_phase(
@@ -2733,30 +2941,25 @@ fn semantic_types_runtime_types(cfg: &BuilderConfiguration) -> Result<Option<Typ
 
 // Render a `DataType` as a reference (or fallback to inline).
 // Also handles Tauri channel references.
-fn render_reference_dt(dt: &DataType, exporter: &FrameworkExporter) -> Result<String, Error> {
-    if is_ipc_type(dt, exporter.types, "TAURI_REQUEST") {
+fn render_reference_dt(
+    dt: &DataType,
+    exporter: &FrameworkExporter,
+    standins: &IpcStandins,
+) -> Result<String, Error> {
+    if standins.is_request(dt) {
         return Ok("InvokeArgs".into());
     }
-    if is_ipc_type(dt, exporter.types, "TAURI_RESPONSE") {
+    if standins.is_response(dt) {
         return Ok("unknown".into());
     }
-    if let DataType::Reference(Reference::Named(r)) = dt
-        && let Some(ndt) = exporter.types.get(r)
-        && is_channel_ndt(ndt)
-    {
-        let generics = match &r.inner {
-            NamedReferenceType::Reference { generics, .. } => generics.as_slice(),
-            NamedReferenceType::Inline { .. } | NamedReferenceType::Recursive(_) => &[],
+    if standins.is_channel(dt) {
+        let generic = match standins.channel_payload(dt) {
+            Some(payload) => exporter.reference(payload)?.into(),
+            None => Cow::Borrowed("never"),
         };
-        let generic = if let Some((_, dt)) = generics.first() {
-            exporter.reference(dt)?.into()
-        } else {
-            Cow::Borrowed("never")
-        };
-        Ok(format!("Channel<{generic}>"))
-    } else {
-        exporter.reference(dt)
+        return Ok(format!("Channel<{generic}>"));
     }
+    exporter.reference(dt)
 }
 
 const RESERVED_NDT_NAMES: &[&str] = &[
@@ -4266,6 +4469,239 @@ mod tests {
                         "field layout differs for {label} (jsdoc: {jsdoc})"
                     );
                 }
+            }
+        }
+    }
+    /// The in-place bigint walk replaced `specta_util::Remapper`, so it has to reproduce
+    /// the remapper exactly: same nodes visited, same positions, same replacements.
+    mod bigints {
+        use std::borrow::Cow;
+
+        use specta::datatype::{
+            DataType, Enum, Field, Generic, GenericDefinition, List, Map, NamedDataType, Primitive,
+            Struct, Tuple, Variant,
+        };
+        use specta::{Type, Types};
+        use specta_util::Remapper;
+
+        use super::super::{bigint_rules, cast_bigint, cast_bigints, contains_bigint};
+
+        /// A bigint in a nested struct, exported inline into its owner.
+        #[derive(Type)]
+        #[allow(dead_code)]
+        struct Payload {
+            id: u64,
+            values: Vec<i128>,
+        }
+
+        #[derive(Type)]
+        #[allow(dead_code)]
+        struct InlineUser(#[specta(inline)] Payload);
+
+        /// No bigint anywhere, so the walk has nothing to change.
+        #[derive(Type)]
+        #[allow(dead_code)]
+        struct Plain {
+            count: u32,
+            ratio: f64,
+            name: String,
+            values: Vec<u32>,
+        }
+
+        /// The graph the walk is compared on: bigints in every position a datatype nests,
+        /// plus an inline reference and a reference with generic arguments.
+        fn graph() -> Types {
+            let mut types = Types::default();
+            types.register_mut::<InlineUser>();
+
+            let shapes = NamedDataType::new("Shapes", &mut types, |_, ndt| {
+                let mut variants = Enum::default();
+                variants.variants.push(("Unit".into(), Variant::unit()));
+                variants.variants.push((
+                    "Tuple".into(),
+                    Variant::unnamed()
+                        .field(Field::new(Primitive::u64.into()))
+                        .build(),
+                ));
+                variants.variants.push((
+                    "Struct".into(),
+                    Variant::named()
+                        .field("id", Field::new(Primitive::i128.into()))
+                        .field("skipped", Field::default())
+                        .build(),
+                ));
+
+                ndt.ty = Some(
+                    Struct::named()
+                        .field("primitive", Field::new(Primitive::u64.into()))
+                        .field(
+                            "list",
+                            Field::new(List::new(Primitive::isize.into()).into()),
+                        )
+                        .field(
+                            "map",
+                            Field::new(
+                                Map::new(Primitive::u128.into(), Primitive::i64.into()).into(),
+                            ),
+                        )
+                        .field(
+                            "tuple",
+                            Field::new(DataType::Tuple(Tuple::new(vec![
+                                Primitive::usize.into(),
+                                Primitive::i128.into(),
+                            ]))),
+                        )
+                        .field(
+                            "nullable",
+                            Field::new(DataType::Nullable(Box::new(Primitive::u64.into()))),
+                        )
+                        .field(
+                            "intersection",
+                            Field::new(DataType::Intersection(vec![
+                                Primitive::i64.into(),
+                                Struct::named()
+                                    .field("nested", Field::new(Primitive::u64.into()))
+                                    .build(),
+                            ])),
+                        )
+                        .field("enum", Field::new(DataType::Enum(variants)))
+                        .field(
+                            "bigint",
+                            Field::new(<specta_typescript::BigInt as Type>::definition(
+                                &mut Types::default(),
+                            )),
+                        )
+                        .build(),
+                );
+            });
+
+            let generic = NamedDataType::new("Generic", &mut types, |_, ndt| {
+                ndt.generics = Cow::Owned(vec![GenericDefinition::new(
+                    "T".into(),
+                    Some(Primitive::u64.into()),
+                )]);
+                ndt.ty = Some(DataType::Generic(Generic::new("T".into())));
+            });
+
+            NamedDataType::new("References", &mut types, |_, ndt| {
+                ndt.ty = Some(
+                    Struct::named()
+                        .field(
+                            "plain",
+                            Field::new(DataType::Reference(shapes.reference(Vec::new()))),
+                        )
+                        .field(
+                            "generic",
+                            Field::new(DataType::Reference(generic.reference(vec![(
+                                Generic::new("T".into()),
+                                Primitive::u64.into(),
+                            )]))),
+                        )
+                        .build(),
+                );
+            });
+
+            types
+        }
+
+        /// The remapper Tauri Specta used before the walk was written by hand.
+        fn remapper() -> Remapper {
+            let mut types = Types::default();
+            let number = <specta_typescript::Number as Type>::definition(&mut types);
+
+            let mut remapper = Remapper::new();
+            for primitive in [
+                Primitive::usize,
+                Primitive::isize,
+                Primitive::u64,
+                Primitive::i64,
+                Primitive::u128,
+                Primitive::i128,
+            ] {
+                remapper = remapper.rule(DataType::Primitive(primitive), number.clone());
+            }
+            remapper.rule(
+                <specta_typescript::BigInt as Type>::definition(&mut types),
+                number,
+            )
+        }
+
+        /// Every definition's debug form, sorted so two collections compare stably.
+        fn snapshot(types: &Types) -> Vec<String> {
+            let mut out = types
+                .into_unsorted_iter()
+                .map(|ndt| format!("{ndt:?}"))
+                .collect::<Vec<_>>();
+            out.sort();
+            out
+        }
+
+        #[test]
+        fn walk_matches_the_remapper() {
+            let graph = graph();
+            let expected = remapper().remap_types(graph.clone());
+
+            // The replacement is `number` everywhere, so the test is only meaningful if
+            // the graph actually moved.
+            assert_ne!(snapshot(&expected), snapshot(&graph));
+
+            let mut actual = graph;
+            cast_bigints(&mut actual, bigint_rules());
+
+            assert_eq!(snapshot(&actual), snapshot(&expected));
+        }
+
+        #[test]
+        fn graph_without_bigints_is_untouched() {
+            let mut types = Types::default();
+            types.register_mut::<Plain>();
+            let before = snapshot(&types);
+
+            cast_bigints(&mut types, bigint_rules());
+
+            assert_eq!(snapshot(&types), before);
+            assert_eq!(
+                snapshot(&types),
+                snapshot(&remapper().remap_types(types.clone()))
+            );
+        }
+
+        #[test]
+        fn single_datatypes_match_the_remapper() {
+            let remapper = remapper();
+            let rules = bigint_rules();
+            let cases = [
+                DataType::Primitive(Primitive::u64),
+                DataType::Primitive(Primitive::u32),
+                DataType::List(List::new(Primitive::i128.into()).into()),
+                DataType::Map(Map::new(Primitive::u128.into(), Primitive::str.into()).into()),
+                DataType::Nullable(Box::new(Primitive::usize.into())),
+                DataType::Tuple(Tuple::new(vec![
+                    Primitive::isize.into(),
+                    Primitive::i64.into(),
+                ])),
+                DataType::Intersection(vec![
+                    Primitive::u32.into(),
+                    List::new(Primitive::u64.into()).into(),
+                ]),
+                DataType::Tuple(Tuple::new(vec![
+                    Primitive::u32.into(),
+                    Primitive::str.into(),
+                ])),
+            ];
+
+            for dt in cases {
+                let expected = remapper.remap_dt(dt.clone());
+
+                let mut actual = dt.clone();
+                cast_bigint(&mut actual, rules);
+
+                assert_eq!(actual, expected, "walk differs for {dt:?}");
+                assert_eq!(
+                    contains_bigint(&dt, rules),
+                    dt != expected,
+                    "`contains_bigint` disagrees for {dt:?}"
+                );
             }
         }
     }

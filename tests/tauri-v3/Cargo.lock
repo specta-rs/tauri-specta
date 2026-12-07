@@ -2054,15 +2054,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "specta-util"
-version = "0.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed24b868f6dec27caa846d02ea7ba6568fea4676dc7ebf27f2ca407f6b787d05"
-dependencies = [
- "specta",
-]
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2287,7 +2278,6 @@ dependencies = [
  "specta",
  "specta-serde",
  "specta-typescript",
- "specta-util",
  "tauri",
  "tauri-specta-macros",
  "thiserror 2.0.21",
