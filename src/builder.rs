@@ -209,6 +209,32 @@ impl BuilderConfiguration {
     pub fn command_accessor_name<'a>(&'a self, command: &'a Command) -> &'a str {
         &command.accessor
     }
+
+    /// Clone the configuration without its type graph.
+    ///
+    /// An export has to own the configuration that generates the runtime, but only the
+    /// one consumer that needs a graph of its own (the semantic runtime types) reads
+    /// [`types`](Self::types). Copying the graph is one of the largest and least useful
+    /// parts of an export, so the caller that does not need it gets an empty collection.
+    #[cfg(any(feature = "javascript", feature = "typescript"))]
+    pub(crate) fn clone_without_types(&self) -> Self {
+        Self {
+            plugin_name: self.plugin_name,
+            commands: self.commands.clone(),
+            error_handling: self.error_handling,
+            events: self.events.clone(),
+            duplicate_events: self.duplicate_events.clone(),
+            types: Types::default(),
+            constants: self.constants.clone(),
+            constant_errors: self.constant_errors.clone(),
+            typed_error_impl: self.typed_error_impl.clone(),
+            semantic_types: self.semantic_types.clone(),
+            dangerously_cast_bigints_to_number: self.dangerously_cast_bigints_to_number,
+            disable_serde_phases: self.disable_serde_phases,
+            function_casing: self.function_casing,
+            mocks: self.mocks,
+        }
+    }
 }
 
 impl<R: Runtime> Default for Builder<R> {
@@ -687,6 +713,11 @@ impl<R: Runtime> Builder<R> {
     }
 
     /// Export the bindings to the filesystem using the provided exporter.
+    ///
+    /// A single-file layout only rewrites the file when the generated bindings changed, so
+    /// an export that produces the same output leaves the file and its timestamp alone and
+    /// a watcher on the bindings does not reload the frontend for nothing. A multi-file
+    /// layout always rewrites the files it owns.
     ///
     /// # Errors
     ///

@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::OnceLock,
 };
 
 use heck::ToLowerCamelCase;
@@ -22,33 +23,7 @@ impl LanguageExt for specta_typescript::Typescript {
     type Error = Error;
 
     fn export(self, cfg: &BuilderConfiguration, path: &Path) -> Result<(), Self::Error> {
-        let mut cfg = cfg.clone();
-        let types = export_types(&mut cfg);
-        let format = SpectaFormat::new(&cfg);
-
-        Exporter::from(self)
-            .framework_prelude(FRAMEWORK_HEADER)
-            .framework_runtime(move |exporter| {
-                runtime(
-                    exporter,
-                    &cfg,
-                    false,
-                    if cfg.typed_error_impl.is_empty() {
-                        match cfg.error_handling {
-                            ErrorHandlingMode::DataError => DATA_ERROR_IMPL_TS,
-                            ErrorHandlingMode::ResultUnknown => TYPED_ERROR_UNKNOWN_IMPL_TS,
-                            ErrorHandlingMode::Throw | ErrorHandlingMode::Result => {
-                                TYPED_ERROR_IMPL_TS
-                            }
-                        }
-                    } else {
-                        &cfg.typed_error_impl
-                    },
-                    TYPED_ERROR_ASSERTION_TS,
-                    MAKE_EVENT_IMPL_TS,
-                )
-            })
-            .export_to(path, &types, format)
+        export_bindings(Exporter::from(self), cfg, path, false)
     }
 }
 
@@ -56,52 +31,139 @@ impl LanguageExt for specta_typescript::JSDoc {
     type Error = Error;
 
     fn export(self, cfg: &BuilderConfiguration, path: &Path) -> Result<(), Self::Error> {
-        let mut cfg = cfg.clone();
-        let types = export_types(&mut cfg);
-        let format = SpectaFormat::new(&cfg);
-
-        Exporter::from(self)
-            .framework_prelude(FRAMEWORK_HEADER)
-            .framework_runtime(move |exporter| {
-                runtime(
-                    exporter,
-                    &cfg,
-                    true,
-                    if cfg.typed_error_impl.is_empty() {
-                        match cfg.error_handling {
-                            ErrorHandlingMode::DataError => DATA_ERROR_IMPL_JS,
-                            ErrorHandlingMode::ResultUnknown => TYPED_ERROR_UNKNOWN_IMPL_JS,
-                            ErrorHandlingMode::Throw | ErrorHandlingMode::Result => {
-                                TYPED_ERROR_IMPL_JS
-                            }
-                        }
-                    } else {
-                        &cfg.typed_error_impl
-                    },
-                    "",
-                    MAKE_EVENT_IMPL_JS,
-                )
-            })
-            .export_to(path, &types, format)
+        export_bindings(Exporter::from(self), cfg, path, true)
     }
 }
 
-/// The type graph the generated runtime and the user's types are rendered from.
-///
-/// `hide_*` need an owned graph, and `export` already owns a clone of the configuration, so
-/// the graph is moved out of that clone instead of being copied a second time. That is only
-/// safe without semantic types: `runtime` re-derives the semantic runtime type graph from
-/// `cfg.types`, so it still needs the original there.
-///
-/// Without semantic types this leaves `cfg.types` empty, so callers must not read it after
-/// the call. Any later code that needs the graph must use the returned value instead.
-fn export_types(cfg: &mut BuilderConfiguration) -> Types {
-    if cfg.semantic_types.is_some() {
-        return hide_ipc_standins(hide_unused_std_result_type(cfg, cfg.types.clone()));
+fn export_bindings(
+    language: Exporter,
+    cfg: &BuilderConfiguration,
+    path: &Path,
+    jsdoc: bool,
+) -> Result<(), Error> {
+    let format = SpectaFormat::new(cfg);
+
+    // The runtime closure must be `'static`, so it owns a copy of the configuration.
+    // `runtime` reads `cfg.types` only to re-derive the semantic runtime types, and only
+    // when semantic types are configured, so the type graph - the bulk of the
+    // configuration - is cloned only for that case.
+    let owned = if cfg.semantic_types.is_some() {
+        cfg.clone()
+    } else {
+        cfg.clone_without_types()
+    };
+
+    let exporter = language
+        .framework_prelude(FRAMEWORK_HEADER)
+        .framework_runtime(move |exporter| {
+            runtime(
+                exporter,
+                &owned,
+                jsdoc,
+                typed_error_impl(&owned, jsdoc),
+                if jsdoc { "" } else { TYPED_ERROR_ASSERTION_TS },
+                if jsdoc {
+                    MAKE_EVENT_IMPL_JS
+                } else {
+                    MAKE_EVENT_IMPL_TS
+                },
+            )
+        });
+
+    write_bindings(exporter, &cfg.types, format, path)
+}
+
+/// The typed-error helper the generated runtime re-exports for the configured mode.
+fn typed_error_impl(cfg: &BuilderConfiguration, jsdoc: bool) -> &str {
+    if !cfg.typed_error_impl.is_empty() {
+        return &cfg.typed_error_impl;
     }
 
-    let types = std::mem::take(&mut cfg.types);
-    hide_ipc_standins(hide_unused_std_result_type(cfg, types))
+    match (jsdoc, cfg.error_handling) {
+        (true, ErrorHandlingMode::DataError) => DATA_ERROR_IMPL_JS,
+        (true, ErrorHandlingMode::ResultUnknown) => TYPED_ERROR_UNKNOWN_IMPL_JS,
+        (true, ErrorHandlingMode::Throw | ErrorHandlingMode::Result) => TYPED_ERROR_IMPL_JS,
+        (false, ErrorHandlingMode::DataError) => DATA_ERROR_IMPL_TS,
+        (false, ErrorHandlingMode::ResultUnknown) => TYPED_ERROR_UNKNOWN_IMPL_TS,
+        (false, ErrorHandlingMode::Throw | ErrorHandlingMode::Result) => TYPED_ERROR_IMPL_TS,
+    }
+}
+
+/// Render the bindings and write them to `path`.
+///
+/// A single-file layout is rendered into a string first and only written when the file
+/// does not already hold that exact content, so an unchanged export leaves the file - and
+/// its mtime - alone. A multi-file layout is still written by the exporter itself, which
+/// also prunes the files it did not produce.
+fn write_bindings(
+    exporter: Exporter,
+    types: &Types,
+    format: SpectaFormat,
+    path: &Path,
+) -> Result<(), Error> {
+    if exporter.layout == Layout::Files {
+        return exporter.export_to(path, types, format);
+    }
+
+    let rendered = exporter.export(types, format)?;
+    if file_matches(path, rendered.as_bytes()) {
+        return Ok(());
+    }
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|source| io_error("create directory", parent, source))?;
+    }
+
+    std::fs::write(path, rendered).map_err(|source| io_error("write file", path, source))
+}
+
+/// Whether `path` already holds exactly `contents`.
+///
+/// The file is compared in place rather than read into a copy: a length mismatch or the
+/// first differing chunk decides almost every rewrite, and an unchanged file is cheaper to
+/// read than to truncate and write again.
+fn file_matches(path: &Path, contents: &[u8]) -> bool {
+    use std::io::Read;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if file.metadata().map(|meta| meta.len()).ok() != Some(contents.len() as u64) {
+        return false;
+    }
+
+    let mut buffer = [0; 4 * 1024];
+    let mut read = 0;
+    while read < contents.len() {
+        let Ok(count) = file.read(&mut buffer) else {
+            return false;
+        };
+        // A file that grew between the length check and this read is not the same file
+        // any more, and must not be mistaken for one that matches.
+        if count == 0
+            || read + count > contents.len()
+            || buffer[..count] != contents[read..read + count]
+        {
+            return false;
+        }
+        read += count;
+    }
+
+    true
+}
+
+/// Report a filesystem failure with the path and the operation that failed.
+///
+/// `specta_typescript::Error` has no public constructor for its own IO variants, so the
+/// message reuses the wording of its `From<io::Error>` conversion.
+fn io_error(operation: &str, path: &Path, source: std::io::Error) -> Error {
+    Error::from(std::io::Error::new(
+        source.kind(),
+        format!("Failed to {operation} '{}': {source}", path.display()),
+    ))
 }
 
 fn runtime(
@@ -1860,48 +1922,72 @@ fn runtime_scope_name(
 struct SpectaFormat {
     disable_serde_phases: bool,
     semantic_types: Option<semantic::Configuration>,
+    /// Whether the unused `std` `Result` definition has to be dropped from the graph.
+    hide_std_result: bool,
     /// `None` unless bigints are cast to `number`. Remapping without rules just walks the
     /// type graph, so leaving it out keeps the default export from paying for it.
-    remapper: Option<Remapper>,
+    remapper: Option<&'static Remapper>,
+    /// The left-hand sides of `remapper`'s rules, so `is_remappable` can tell a subtree
+    /// no rule matches apart without cloning it for the walk.
+    remap_sources: &'static [DataType],
 }
 
 impl SpectaFormat {
     fn new(cfg: &BuilderConfiguration) -> Self {
-        let mut remapper = None;
-
-        if cfg.dangerously_cast_bigints_to_number {
-            // Creating a virtual `Types` here is a bad pattern but given we know Specta doesn't use it, it's safe.
-            let number = <specta_typescript::Number as Type>::definition(&mut Types::default());
-            remapper = Some(
-                Remapper::new()
-                    .rule(DataType::Primitive(Primitive::usize), number.clone())
-                    .rule(DataType::Primitive(Primitive::isize), number.clone())
-                    .rule(DataType::Primitive(Primitive::u64), number.clone())
-                    .rule(DataType::Primitive(Primitive::i64), number.clone())
-                    .rule(DataType::Primitive(Primitive::u128), number.clone())
-                    .rule(DataType::Primitive(Primitive::i128), number.clone())
-                    .rule(
-                        <specta_typescript::BigInt as Type>::definition(&mut Types::default()),
-                        number,
-                    ),
-            );
-        }
+        let (remapper, remap_sources) = if cfg.dangerously_cast_bigints_to_number {
+            let (remapper, sources) = bigint_remap_rules();
+            (Some(remapper), sources)
+        } else {
+            (None, &[] as &'static [DataType])
+        };
 
         Self {
             disable_serde_phases: cfg.disable_serde_phases,
             semantic_types: cfg.semantic_types.clone(),
+            hide_std_result: !std_result_is_used(cfg, &cfg.types),
             remapper,
+            remap_sources,
         }
+    }
+
+    /// Whether a remap rule can match anywhere inside `dt`.
+    ///
+    /// Rules match datatypes structurally, so a subtree no rule matches would be walked
+    /// and cloned for nothing.
+    fn is_remappable(&self, dt: &DataType) -> bool {
+        self.remap_sources.iter().any(|from| from == dt)
+            || match dt {
+                DataType::List(list) => self.is_remappable(&list.ty),
+                DataType::Map(map) => {
+                    self.is_remappable(map.key_ty()) || self.is_remappable(map.value_ty())
+                }
+                DataType::Tuple(tuple) => tuple.elements.iter().any(|dt| self.is_remappable(dt)),
+                DataType::Nullable(inner) => self.is_remappable(inner),
+                DataType::Intersection(types) => types.iter().any(|dt| self.is_remappable(dt)),
+                _ => false,
+            }
     }
 }
 
 impl Format for SpectaFormat {
     fn map_types(&'_ self, types: &Types) -> Result<Cow<'_, Types>, specta::FormatError> {
-        let types = if self.disable_serde_phases {
+        let mut types = if self.disable_serde_phases {
             specta_serde::Format.map_types(types)
         } else {
             specta_serde::PhasesFormat.map_types(types)
         }?;
+
+        // The stand-ins are dropped from the formatted graph rather than from a copy of
+        // the input graph, which keeps an export from cloning the whole `Types`
+        // collection. Both serde passes hand back an owned graph (so this never clones),
+        // and neither rewrites these definitions - they carry no serde attributes -, so
+        // hiding them afterwards renders the same output.
+        let hide_std_result = self.hide_std_result;
+        types.to_mut().iter_mut(|ndt| {
+            if is_ipc_standin(ndt) || (hide_std_result && is_result_ndt(ndt)) {
+                ndt.ty = None;
+            }
+        });
 
         Ok(match (&self.semantic_types, &self.remapper) {
             (Some(semantic_types), Some(remapper)) => {
@@ -1920,6 +2006,22 @@ impl Format for SpectaFormat {
         types: &Types,
         dt: &DataType,
     ) -> Result<Cow<'_, DataType>, specta::FormatError> {
+        // `specta_serde` only rewrites and validates what serde attributes describe, and
+        // those live on structs, enums and the named types they reference. A datatype
+        // built from primitives, lists, maps, tuples and nullables therefore cannot be
+        // affected, and the exporter asks for one of these per field and per command
+        // argument, so skipping the pass keeps that walk off the hot path. A remap rule
+        // can still match inside, so the remapper is applied on its own when one does.
+        //
+        // The format hook only lends its output for as long as `self`, so the exporter
+        // would clone whatever this returns; hand it the value instead of a borrow.
+        if is_serde_inert(dt) {
+            return Ok(Cow::Owned(match &self.remapper {
+                Some(remapper) if self.is_remappable(dt) => remapper.remap_dt(dt.clone()),
+                _ => dt.clone(),
+            }));
+        }
+
         let dt = if self.disable_serde_phases {
             specta_serde::Format.map_type(types, dt)?
         } else {
@@ -1930,6 +2032,64 @@ impl Format for SpectaFormat {
             Some(remapper) => Cow::Owned(remapper.remap_dt(dt.into_owned())),
             None => dt,
         })
+    }
+}
+
+/// The rules that render the BigInt-style integer types as a TypeScript `number`.
+///
+/// They are the same for every export, and building them resolves two type definitions
+/// into a throwaway `Types` collection, so they are built once per process. Returns the
+/// remapper and the left-hand sides of its rules.
+fn bigint_remap_rules() -> (&'static Remapper, &'static [DataType]) {
+    static RULES: OnceLock<(Remapper, Vec<DataType>)> = OnceLock::new();
+
+    let (remapper, sources) = RULES.get_or_init(|| {
+        // Creating a virtual `Types` here is a bad pattern but given we know Specta doesn't use it, it's safe.
+        let mut types = Types::default();
+        let number = <specta_typescript::Number as Type>::definition(&mut types);
+        let rules = [
+            (DataType::Primitive(Primitive::usize), number.clone()),
+            (DataType::Primitive(Primitive::isize), number.clone()),
+            (DataType::Primitive(Primitive::u64), number.clone()),
+            (DataType::Primitive(Primitive::i64), number.clone()),
+            (DataType::Primitive(Primitive::u128), number.clone()),
+            (DataType::Primitive(Primitive::i128), number.clone()),
+            (
+                <specta_typescript::BigInt as Type>::definition(&mut types),
+                number,
+            ),
+        ];
+
+        let mut mapper = Remapper::new();
+        let mut sources = Vec::with_capacity(rules.len());
+        for (from, to) in rules {
+            mapper = mapper.rule(from.clone(), to);
+            sources.push(from);
+        }
+
+        (mapper, sources)
+    });
+
+    (remapper, sources)
+}
+
+/// Whether `specta_serde` can neither rewrite nor reject `dt`.
+///
+/// The serde passes read attributes off structs and enums, so they only have work to do
+/// where such a datatype appears. Everything below recurses into shapes that cannot carry
+/// attributes themselves; named and inline references are left out because resolving them
+/// is exactly what the pass does.
+fn is_serde_inert(dt: &DataType) -> bool {
+    match dt {
+        DataType::Primitive(_) => true,
+        DataType::List(list) => is_serde_inert(&list.ty),
+        DataType::Map(map) => is_serde_inert(map.key_ty()) && is_serde_inert(map.value_ty()),
+        DataType::Nullable(inner) => is_serde_inert(inner),
+        DataType::Tuple(tuple) => tuple.elements.iter().all(is_serde_inert),
+        DataType::Intersection(types) => types.iter().all(is_serde_inert),
+        DataType::Struct(_) | DataType::Enum(_) | DataType::Generic(_) | DataType::Reference(_) => {
+            false
+        }
     }
 }
 
@@ -1949,45 +2109,39 @@ fn extract_std_result<'a>(
     None
 }
 
-fn hide_unused_std_result_type(cfg: &BuilderConfiguration, mut types: Types) -> Types {
-    let is_std_result_used_after_command_result_flattening = cfg.commands.iter().any(|command| {
+/// Whether anything still references the `std` `Result` definition once command results
+/// are flattened into their `Ok`/`Err` arms.
+///
+/// Tauri's derives register the definition for every command result, but the bindings keep
+/// only the two arms, so an unreferenced `Result` would be exported as a type the frontend
+/// never sees. `SpectaFormat` drops the definition when this is `false`.
+fn std_result_is_used(cfg: &BuilderConfiguration, types: &Types) -> bool {
+    cfg.commands.iter().any(|command| {
         command
             .args
             .iter()
-            .any(|arg| datatype_contains_std_result(&arg.ty, &types))
+            .any(|arg| datatype_contains_std_result(&arg.ty, types))
             || command.result.as_ref().is_some_and(|dt| {
-                if let Some((ok, err)) = extract_std_result(dt, &types) {
-                    datatype_contains_std_result(ok, &types)
-                        || datatype_contains_std_result(err, &types)
+                if let Some((ok, err)) = extract_std_result(dt, types) {
+                    datatype_contains_std_result(ok, types)
+                        || datatype_contains_std_result(err, types)
                 } else {
-                    datatype_contains_std_result(dt, &types)
+                    datatype_contains_std_result(dt, types)
                 }
             })
     }) || cfg
         .events
         .values()
-        .any(|(_, r)| datatype_contains_std_result(&DataType::Reference(r.clone()), &types))
+        .any(|(_, r)| datatype_contains_std_result(&DataType::Reference(r.clone()), types))
         || types.into_unsorted_iter().any(|ndt| {
             if is_result_ndt(ndt) {
                 false
             } else {
                 ndt.ty
                     .as_ref()
-                    .is_some_and(|dt| datatype_contains_std_result(dt, &types))
+                    .is_some_and(|dt| datatype_contains_std_result(dt, types))
             }
-        });
-
-    if is_std_result_used_after_command_result_flattening {
-        return types;
-    }
-
-    types.iter_mut(|ndt| {
-        if is_result_ndt(ndt) {
-            ndt.ty = None;
-        }
-    });
-
-    types
+        })
 }
 
 fn datatype_contains_std_result(dt: &DataType, types: &Types) -> bool {
@@ -2136,15 +2290,14 @@ fn is_ipc_type(dt: &DataType, types: &Types, name: &str) -> bool {
         .is_some_and(|ndt| ndt.name == name && ndt.module_path.starts_with("tauri::"))
 }
 
-fn hide_ipc_standins(mut types: Types) -> Types {
-    types.iter_mut(|ndt| {
-        if matches!(ndt.name.as_ref(), "TAURI_REQUEST" | "TAURI_RESPONSE")
-            && ndt.module_path.starts_with("tauri::")
-        {
-            ndt.ty = None;
-        }
-    });
-    types
+/// Whether `ndt` is one of the stand-in definitions Tauri's derives register for its IPC
+/// request and response types.
+///
+/// They describe how Tauri passes a whole request in or serializes a bare response, not a
+/// type the frontend sees, so the bindings render them as `InvokeArgs`/`unknown` instead.
+fn is_ipc_standin(ndt: &NamedDataType) -> bool {
+    matches!(ndt.name.as_ref(), "TAURI_REQUEST" | "TAURI_RESPONSE")
+        && ndt.module_path.starts_with("tauri::")
 }
 
 fn is_channel_type(dt: &DataType, types: &Types) -> bool {
@@ -2559,7 +2712,15 @@ fn semantic_types_runtime_types(cfg: &BuilderConfiguration) -> Result<Option<Typ
         return Ok(None);
     }
 
-    let types = hide_unused_std_result_type(cfg, cfg.types.clone());
+    let mut types = cfg.types.clone();
+    if !std_result_is_used(cfg, &types) {
+        types.iter_mut(|ndt| {
+            if is_result_ndt(ndt) {
+                ndt.ty = None;
+            }
+        });
+    }
+
     let types = if cfg.disable_serde_phases {
         specta_serde::Format.map_types(&types)
     } else {

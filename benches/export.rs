@@ -506,6 +506,14 @@ fn bench_export<L: LanguageExt + Clone>(
         builder.export(language.clone(), black_box(&path)).unwrap();
     });
     drop(tracking);
+
+    // Peak heap of a single export. A fresh profiler bounds it to that export instead of
+    // to the whole run, which is what an app build pays once.
+    let peak = dhat::Profiler::builder().testing().build();
+    builder.export(language.clone(), black_box(&path)).unwrap();
+    let stats = dhat::HeapStats::get();
+    drop(peak);
+    println!("metric {label}.peak_bytes {}", stats.max_bytes);
 }
 
 fn main() {
