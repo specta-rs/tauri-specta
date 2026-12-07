@@ -50,6 +50,19 @@ pub struct CollectedCommands {
     pub commands: Vec<Command>,
 }
 
+impl CollectedCommands {
+    /// Construct an empty collection with room for exactly `capacity` commands.
+    ///
+    /// `collect_commands!` knows the command count, so the vector is sized once
+    /// instead of growing by doubling while the commands are pushed.
+    #[doc(hidden)]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            commands: Vec::with_capacity(capacity),
+        }
+    }
+}
+
 /// Type-erased collector used by [`Commands`] to register command metadata.
 #[doc(hidden)]
 pub type CommandTypeCollector = dyn Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static;
@@ -145,8 +158,16 @@ pub trait CommandSignature<TMarker> {
     note = "`State`, `AppHandle`, `Window`, `Webview`, `WebviewWindow`, `CommandScope` and `GlobalScope` are injected by Tauri and are not sent from the frontend"
 )]
 pub trait CommandArguments<TMarker> {
-    /// One entry per argument, in declaration order. `None` marks an injected argument.
-    fn to_datatypes(types: &mut Types) -> Vec<Option<DataType>>;
+    /// Resolve every argument in declaration order, pushing the ones the frontend sends.
+    ///
+    /// `names` holds Tauri's IPC key for each argument, injected ones included, so it is
+    /// zipped positionally. Types are still resolved for every argument, in declaration
+    /// order, so the collected `Types` stays identical to the command signature order.
+    fn push_arguments(
+        names: &'static [&'static str],
+        types: &mut Types,
+        args: &mut Vec<CommandArg>,
+    );
 }
 
 /// A single command argument.
@@ -290,41 +311,44 @@ fn top_level_unit_as_void(dt: DataType) -> Option<DataType> {
     }
 }
 
+/// Push a resolved argument, unless Tauri injects it or its key is a wildcard.
+///
+/// The name check runs after the type was resolved, because `Request` is the one
+/// wildcard argument the frontend sees and it is only recognisable through `types`.
+fn push_argument(
+    args: &mut Vec<CommandArg>,
+    name: &'static str,
+    ty: Option<DataType>,
+    types: &Types,
+) {
+    let Some(ty) = ty else {
+        return;
+    };
+    let name = if !name.is_empty() {
+        name
+    } else if let DataType::Reference(Reference::Named(reference)) = &ty
+        && types.get(reference).is_some_and(|ndt| {
+            ndt.name == "TAURI_REQUEST" && ndt.module_path.starts_with("tauri::")
+        })
+    {
+        // Tauri supplies the whole request regardless of the argument pattern.
+        // This is a frontend parameter name, not a key in the IPC payload.
+        "request"
+    } else {
+        return;
+    };
+    args.push(CommandArg {
+        name: Cow::Borrowed(name),
+        ty,
+    });
+}
+
 fn command_from_parts(
     metadata: tauri::ipc::CommandMetadata,
     accessor: Cow<'static, str>,
-    arg_types: Vec<Option<DataType>>,
+    args: Vec<CommandArg>,
     result: Option<DataType>,
-    types: &Types,
 ) -> Command {
-    // Zip before filtering: `metadata.arguments` lists every argument, including the
-    // ones Tauri injects, so dropping injected types first would shift the names.
-    let args = metadata
-        .arguments
-        .iter()
-        .zip(arg_types)
-        .filter_map(|(name, ty)| {
-            let ty = ty?;
-            let name = if !name.is_empty() {
-                *name
-            } else if let DataType::Reference(Reference::Named(reference)) = &ty
-                && types.get(reference).is_some_and(|ndt| {
-                    ndt.name == "TAURI_REQUEST" && ndt.module_path.starts_with("tauri::")
-                })
-            {
-                // Tauri supplies the whole request regardless of the argument pattern.
-                // This is a frontend parameter name, not a key in the IPC payload.
-                "request"
-            } else {
-                return None;
-            };
-            Some(CommandArg {
-                name: Cow::Borrowed(name),
-                ty,
-            })
-        })
-        .collect();
-
     Command {
         name: Cow::Borrowed(metadata.name),
         accessor,
@@ -343,8 +367,11 @@ fn command_from_parts(
 macro_rules! impl_command_signature {
     () => {
         impl CommandArguments<()> for () {
-            fn to_datatypes(_: &mut Types) -> Vec<Option<DataType>> {
-                Vec::new()
+            fn push_arguments(
+                _: &'static [&'static str],
+                _: &mut Types,
+                _: &mut Vec<CommandArg>,
+            ) {
             }
         }
 
@@ -368,13 +395,10 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                command_from_parts(
-                    metadata,
-                    accessor,
-                    Vec::new(),
-                    Self::Result::to_datatype(types),
-                    types,
-                )
+                // A unit signature has no arguments, so the empty vector never allocates.
+                let args = Vec::new();
+                let result = Self::Result::to_datatype(types);
+                command_from_parts(metadata, accessor, args, result)
             }
         }
     };
@@ -383,8 +407,20 @@ macro_rules! impl_command_signature {
         where
             $($ty: CommandArgument<$marker>,)+
         {
-            fn to_datatypes(types: &mut Types) -> Vec<Option<DataType>> {
-                vec![$($ty::to_datatype(types)),+]
+            fn push_arguments(
+                names: &'static [&'static str],
+                types: &mut Types,
+                args: &mut Vec<CommandArg>,
+            ) {
+                let mut names = names.iter().copied();
+                $(
+                    // Resolving registers the type, so every argument is resolved even if
+                    // `names` runs out; only the arguments Tauri names can be pushed.
+                    let ty = $ty::to_datatype(types);
+                    if let Some(name) = names.next() {
+                        push_argument(args, name, ty, types);
+                    }
+                )+
             }
         }
 
@@ -409,13 +445,15 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                command_from_parts(
-                    metadata,
-                    accessor,
-                    Self::Args::to_datatypes(types),
-                    Self::Result::to_datatype(types),
-                    types,
-                )
+                // `metadata.arguments` lists every argument including injected ones,
+                // so its length is the exact capacity when none are skipped.
+                let mut args = Vec::with_capacity(metadata.arguments.len());
+                Self::Args::push_arguments(metadata.arguments, types, &mut args);
+                let result = Self::Result::to_datatype(types);
+                // A skipped injected or wildcard argument leaves the reservation short.
+                // Drop the spare slots so the builder does not retain them forever.
+                args.shrink_to_fit();
+                command_from_parts(metadata, accessor, args, result)
             }
         }
     };

@@ -433,7 +433,8 @@ fn measure_allocations(label: &str, mut body: impl FnMut()) {
     println!("metric {label}.bytes_per_iter {bytes:.1}");
 }
 
-/// Measure a builder-construction workload: wall time, then allocation count and bytes.
+/// Measure a builder-construction workload: wall time, allocation count and bytes, then
+/// the heap a built builder keeps alive.
 fn bench_collect(label: &str, mut workload: impl FnMut() -> Builder<MockRuntime>) {
     // Registration is cheap, so it needs more iterations than an export to fill a batch.
     measure_time(label, TIME_ITERATIONS * 5, || {
@@ -444,6 +445,19 @@ fn bench_collect(label: &str, mut workload: impl FnMut() -> Builder<MockRuntime>
     measure_allocations(label, || {
         black_box(workload());
     });
+    drop(tracking);
+
+    // A fresh profiler, so `curr_bytes` is what one built builder retains and nothing
+    // else. The builder stays alive across the read; `black_box` keeps the optimizer
+    // from dropping it early.
+    let tracking = dhat::Profiler::builder().testing().build();
+    let builder = workload();
+    black_box(&builder);
+    println!(
+        "metric {label}.retained_bytes {}",
+        dhat::HeapStats::get().curr_bytes
+    );
+    drop(builder);
     drop(tracking);
 }
 

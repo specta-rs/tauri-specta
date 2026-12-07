@@ -34,6 +34,8 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
     let collected = Ident::new("collected", Span::mixed_site());
     let mut handlers = Vec::new();
     let mut inferences = Vec::new();
+    // The count is known here, so `CollectedCommands` can size its vector exactly.
+    let command_count = commands.len();
 
     for command in &commands {
         let stripped = strip_path_generics(command);
@@ -66,7 +68,8 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             ::tauri::generate_handler![#(#handlers),*],
             |#[allow(unused_variables)] #types: &mut ::specta::Types| {
                 #[allow(unused_mut)]
-                let mut #collected = ::tauri_specta::CollectedCommands::default();
+                let mut #collected =
+                    ::tauri_specta::CollectedCommands::with_capacity(#command_count);
                 #(#inferences)*
                 #collected
             },
