@@ -591,6 +591,11 @@ impl<R: Runtime> Builder<R> {
     ///
     /// Mounting the same event type again in the same namespace is allowed.
     ///
+    /// The returned `Result` should be propagated, for example with `?` in the setup closure
+    /// below. Ignoring it makes a rejected mount silent: no event from this builder is
+    /// registered, and the first `emit` or `listen` on one of them panics with "not found in
+    /// registry".
+    ///
     /// # Errors
     ///
     /// Returns an error, without registering any event from this builder, when:
@@ -658,12 +663,10 @@ impl<R: Runtime> Builder<R> {
         }
 
         // Event types are keyed by Rust type, so each builder's events are independent
-        // entries. A conflicting namespace was rejected above, so an event type that is
-        // already mounted is mounted under this plugin name; keeping that entry preserves
-        // the Tauri name it has already cached.
-        for (tid, _) in self.cfg.events.values() {
-            map.entry(*tid)
-                .or_insert_with(|| EventRegistryMeta::new(plugin_name));
+        // entries. A conflicting namespace was rejected above, and the Tauri name is
+        // resolved here, so remounting a type simply overwrites the entry.
+        for (&name, (tid, _)) in &self.cfg.events {
+            map.insert(*tid, EventRegistryMeta::new(plugin_name, name));
         }
 
         Ok(())

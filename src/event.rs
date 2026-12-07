@@ -1,8 +1,7 @@
 use std::{
     any::TypeId,
     collections::{BTreeMap, HashMap},
-    ops::Deref,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, RwLock},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -42,48 +41,21 @@ impl Events {
 #[derive(Default)]
 pub(crate) struct EventRegistryMeta {
     pub plugin_name: Option<&'static str>,
-    /// The prefixed Tauri name, formatted once per mounted event type.
+    /// The Tauri name, resolved once when the event is mounted.
     ///
-    /// Only a plugin namespace needs a name that is not `E::NAME`, and an app may emit
-    /// an event thousands of times, so the `format!` result is cached here rather than
-    /// rebuilt on every dispatch. It is shared behind an `Arc` so a dispatch can drop the
-    /// registry lock before calling into Tauri instead of holding it across user code.
-    resolved_name: OnceLock<Arc<str>>,
+    /// A plugin namespace makes the name differ from `E::NAME`, and an app may emit an
+    /// event thousands of times, so the resolved name is stored here rather than rebuilt
+    /// on every dispatch. It is shared behind an `Arc` so a dispatch can drop the registry
+    /// lock before calling into Tauri instead of holding it across user code.
+    name: Arc<str>,
 }
 
 impl EventRegistryMeta {
-    pub fn new(plugin_name: Option<&'static str>) -> Self {
+    pub fn new(plugin_name: Option<&'static str>, name: &str) -> Self {
         Self {
             plugin_name,
-            resolved_name: OnceLock::new(),
+            name: Arc::from(&*resolve_tauri_event_name(plugin_name, name)),
         }
-    }
-}
-
-/// The name a mounted event is emitted and listened to under.
-///
-/// Borrowing the event's own `'static` name is free; a plugin-prefixed name is shared
-/// from the registry cache, so resolving it again is a refcount bump rather than a
-/// `format!`.
-pub(crate) enum EventName {
-    Static(&'static str),
-    Cached(Arc<str>),
-}
-
-impl Deref for EventName {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        match self {
-            Self::Static(name) => name,
-            Self::Cached(name) => name,
-        }
-    }
-}
-
-impl From<EventName> for String {
-    fn from(name: EventName) -> Self {
-        String::from(&*name)
     }
 }
 
@@ -94,26 +66,16 @@ pub(crate) struct EventRegistry(pub(crate) RwLock<HashMap<TypeId, EventRegistryM
 impl EventRegistry {
     /// gets the name of the event (taking into account plugin prefixes) and ensuring it was correctly mounted to the current app.
     #[allow(clippy::panic)]
-    pub fn get_event_name<E: Event, R: Runtime>(handle: &impl Manager<R>) -> EventName {
+    pub fn get_event_name<E: Event, R: Runtime>(handle: &impl Manager<R>) -> Arc<str> {
         let this = handle.try_state::<EventRegistry>().expect(
             "EventRegistry not found in Tauri state - Did you forget to call Builder::mount_events?",
         ).inner();
 
         let map = this.0.read().expect("Failed to read EventRegistry");
-        let meta = map
-            .get(&TypeId::of::<E>())
-            .unwrap_or_else(|| panic!("Event {} not found in registry!", E::NAME));
-
-        match meta.plugin_name {
-            None => EventName::Static(E::NAME),
-            Some(plugin_name) => EventName::Cached(
-                meta.resolved_name
-                    .get_or_init(|| {
-                        Arc::from(resolve_tauri_event_name(Some(plugin_name), E::NAME).into_owned())
-                    })
-                    .clone(),
-            ),
-        }
+        map.get(&TypeId::of::<E>())
+            .unwrap_or_else(|| panic!("Event {} not found in registry!", E::NAME))
+            .name
+            .clone()
     }
 
     pub fn get_or_manage<R: Runtime>(handle: &impl Manager<R>) -> tauri::State<'_, Self> {
@@ -186,7 +148,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.listen(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -198,7 +160,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.listen_any(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -210,7 +172,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.once(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -224,7 +186,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.once_any(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
