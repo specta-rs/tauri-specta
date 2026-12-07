@@ -8,11 +8,11 @@ use heck::ToLowerCamelCase;
 use specta::{
     Format, Type, Types,
     datatype::{
-        DataType, Field, Fields, NamedDataType, NamedReferenceType, Primitive, Reference, Struct,
+        DataType, Deprecated, Fields, NamedDataType, NamedReferenceType, Primitive, Reference,
     },
 };
 use specta_serde::Phase;
-use specta_typescript::{Error, Exporter, FrameworkExporter, Layout, define, semantic};
+use specta_typescript::{Error, Exporter, FrameworkExporter, Layout, semantic};
 use specta_util::Remapper;
 
 use crate::name::{resolve_tauri_command_name, resolve_tauri_event_name};
@@ -133,9 +133,15 @@ fn runtime(
     // Imports, `tauriEvents` and `makeEvent` are appended first, then the rendered commands,
     // events and user types. The always-emitted runtime is about 4 KB on its own; each
     // command adds its accessor, and a JSDoc export adds the signature again in
-    // `@param`/`@returns` documentation. The buffer grows as it is written.
-    let mut out = String::new();
+    // `@param`/`@returns` documentation. Sizing the buffer from those counts keeps the
+    // common export from doubling its way up to the final length.
+    let mut out = String::with_capacity(
+        4096 + cfg.commands.len() * 192 + cfg.events.len() * 128 + exporter.types.len() * 96,
+    );
     let mut needs_channel_mapping = false;
+    // Command types are rendered again for the mock handler signature, so the commands'
+    // renders are kept around until the mocks are written.
+    let mut rendered_types = RenderedReferences::default();
 
     if let Some((ndt, name)) = exporter
         .types
@@ -274,7 +280,12 @@ fn runtime(
 
     // Commands
     if enabled_commands {
-        let mut s = Struct::named();
+        // Written straight into the output: the values are raw TypeScript built below, so
+        // a synthetic `Struct` of `define()` fields would only be formatted and rendered
+        // again to reproduce this text. `enabled_commands` guarantees a field, which is
+        // what keeps the literal from being the empty struct's `Record<string, never>`.
+        out.push_str("\n/** Commands */");
+        out.push_str("\nexport const commands = {");
         // Reused across commands so the per-command bookkeeping doesn't allocate.
         let mut seen_keys: Vec<&str> = Vec::new();
         let mut reserved_names: Vec<&str> = Vec::with_capacity(3);
@@ -332,6 +343,7 @@ fn runtime(
                 cfg,
                 semantic_types_runtime_types,
                 &reserved_names,
+                &mut rendered_types,
             )?;
             let mixed_request = raw_request && !named_args.is_empty();
             if mixed_request {
@@ -373,7 +385,12 @@ fn runtime(
                 "InvokeOptions".to_string(),
             ));
 
-            let mut fn_arguments = String::new();
+            let mut fn_arguments = String::with_capacity(
+                arguments
+                    .iter()
+                    .map(|(name, dt)| name.len() + dt.len() + 4)
+                    .sum(),
+            );
             for (index, (name, dt)) in arguments.iter().enumerate() {
                 if index > 0 {
                     fn_arguments.push_str(", ");
@@ -536,7 +553,7 @@ fn runtime(
                     && cfg.error_handling == ErrorHandlingMode::DataError
                     && cfg.typed_error_impl.is_empty();
                 if !jsdoc || specialize_jsdoc {
-                    let ok = render_reference_dt_for_phase(
+                    let ok = rendered_types.render(
                         dt_ok,
                         if ok_semantic_type {
                             Phase::Deserialize
@@ -548,7 +565,7 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = render_reference_dt_for_phase(
+                    let err = rendered_types.render(
                         dt_err,
                         if err_semantic_type {
                             Phase::Deserialize
@@ -598,7 +615,7 @@ fn runtime(
                     });
                     invoke_ts.push('<');
                     invoke_ts.push_str(&match output_dt {
-                        Some(dt) => Cow::Owned(render_reference_dt_for_phase(
+                        Some(dt) => Cow::Owned(rendered_types.render(
                             dt,
                             if output_semantic_type {
                                 Phase::Deserialize
@@ -643,10 +660,10 @@ fn runtime(
             field_ts.push_str(") => ");
             field_ts.push_str(&body);
 
-            let mut field = Field::new(define(field_ts).into());
-            field.deprecated = command.deprecated.clone();
-            field.docs = if jsdoc {
-                let mut docs = command.docs.to_string();
+            let docs: Cow<'static, str> = if jsdoc {
+                let mut docs =
+                    String::with_capacity(command.docs.len() + arguments.len() * 32 + 32);
+                docs.push_str(&command.docs);
                 if !docs.is_empty() {
                     docs.push('\n');
                 }
@@ -690,7 +707,7 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     );
-                    let ok = render_reference_dt_for_phase(
+                    let ok = rendered_types.render(
                         dt_ok,
                         if ok_semantic_type {
                             Phase::Deserialize
@@ -702,7 +719,7 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = render_reference_dt_for_phase(
+                    let err = rendered_types.render(
                         dt_err,
                         if err_semantic_type {
                             Phase::Deserialize
@@ -730,7 +747,7 @@ fn runtime(
                     });
 
                     match output_dt {
-                        Some(dt) => render_reference_dt_for_phase(
+                        Some(dt) => rendered_types.render(
                             dt,
                             if output_semantic_type {
                                 Phase::Deserialize
@@ -754,18 +771,26 @@ fn runtime(
             } else {
                 command.docs.clone()
             };
-            s = s.field(accessor.to_string(), field);
+
+            out.push('\n');
+            write_object_literal_field(
+                &mut out,
+                accessor,
+                &docs,
+                command.deprecated.as_ref(),
+                &field_ts,
+            );
+            out.push(',');
         }
 
-        out.push_str("\n/** Commands */");
-        out.push_str("\nexport const commands = ");
-        out.push_str(&exporter.reference(&s.build())?);
-        out.push_str(";\n");
+        out.push_str("\n};\n");
     }
 
     // Events
     if has_user_events {
-        let mut s = Struct::named();
+        // Written directly, like `commands`; `has_user_events` guarantees a field.
+        out.push_str("\n/** Events */");
+        out.push_str("\nexport const events = {");
         let mut event_accessors = BTreeMap::new();
         for (name, (_, r)) in &cfg.events {
             let accessor = cfg.function_casing.apply(name);
@@ -841,55 +866,66 @@ fn runtime(
             }
             field_ts.push(')');
 
-            let mut field = Field::new(define(field_ts).into());
-            if jsdoc {
+            let docs = if jsdoc {
                 let type_args = if listen_ty == emit_ty {
                     listen_ty
                 } else {
                     format!("{listen_ty}, {emit_ty}")
                 };
-                field.docs = format!("@type {{ReturnType<typeof makeEvent<{type_args}>>}}").into();
-            }
-            s = s.field(accessor.into_owned(), field);
+                Cow::Owned(format!(
+                    "@type {{ReturnType<typeof makeEvent<{type_args}>>}}"
+                ))
+            } else {
+                Cow::Borrowed("")
+            };
+
+            out.push('\n');
+            write_object_literal_field(&mut out, &accessor, &docs, None, &field_ts);
+            out.push(',');
         }
 
-        out.push_str("\n/** Events */");
-        out.push_str("\nexport const events = ");
-        out.push_str(&exporter.reference(&s.build())?);
-        out.push_str(";\n");
+        out.push_str("\n};\n");
     }
 
     // Built-in events. These are always emitted: Tauri sends them whether or not
     // the user registered any of their own.
-    let mut s = Struct::named();
+    out.push_str("\n/** Built-in Tauri events */");
+    out.push_str("\nexport const tauriEvents = {");
+    // Two buffers, reused per event, so this fixed block costs no per-field allocation
+    // beyond growing them once.
+    let mut accessor = String::with_capacity(64);
+    let mut docs = String::with_capacity(160);
     for event in BUILTIN_EVENTS {
         // A unit payload is `null` in both emitters, which is the same shape a user's
         // `null` event payload gets. In TypeScript, `EventEmit` then types `emit` as
         // taking no argument.
         let payload = event.payload.unwrap_or("null");
-        let accessor = if jsdoc {
-            format!("makeEvent(\"{}\")", event.name)
-        } else {
-            format!("makeEvent<{payload}>(\"{}\")", event.name)
-        };
 
-        let mut field = Field::new(define(accessor).into());
-        field.docs = if jsdoc {
-            format!(
-                "{}\n@type {{ReturnType<typeof makeEvent<{payload}>>}}",
-                event.docs
-            )
-            .into()
+        accessor.clear();
+        if jsdoc {
+            accessor.push_str("makeEvent(");
         } else {
-            event.docs.into()
-        };
-        s = s.field(event.accessor, field);
+            accessor.push_str("makeEvent<");
+            accessor.push_str(payload);
+            accessor.push_str(">(");
+        }
+        accessor.push('"');
+        accessor.push_str(event.name);
+        accessor.push_str("\")");
+
+        docs.clear();
+        docs.push_str(event.docs);
+        if jsdoc {
+            docs.push_str("\n@type {ReturnType<typeof makeEvent<");
+            docs.push_str(payload);
+            docs.push_str(">>}");
+        }
+
+        out.push('\n');
+        write_object_literal_field(&mut out, event.accessor, &docs, None, &accessor);
+        out.push(',');
     }
-
-    out.push_str("\n/** Built-in Tauri events */");
-    out.push_str("\nexport const tauriEvents = ");
-    out.push_str(&exporter.reference(&s.build())?);
-    out.push_str(";\n");
+    out.push_str("\n};\n");
 
     // Constants
     if !cfg.constants.is_empty() {
@@ -1053,6 +1089,7 @@ fn runtime(
             &exporter,
             semantic_types_runtime_types,
             jsdoc,
+            &mut rendered_types,
         )?);
         out.push('\n');
         out.push_str(&mock_commands_impl(cfg, &accessors, jsdoc)?);
@@ -1248,6 +1285,111 @@ fn write_js_string_literal(out: &mut String, value: &str) {
     out.push('"');
 }
 
+/// Append one field of a generated object literal.
+///
+/// `runtime` writes the values of `commands`, `events` and `tauriEvents` as raw
+/// TypeScript, so it prints those literals itself instead of building a synthetic
+/// `Struct` of `define()` fields and paying for a format and render pass over strings that
+/// are already final. An opaque `define()` value renders verbatim and references no named
+/// type, so nothing that pass or the renderer does can change the result.
+///
+/// The layout is `specta_typescript`'s named-struct rendering: the doc comment one level
+/// in, then `key: value`. The caller supplies the braces, the separating newlines and the
+/// trailing commas.
+fn write_object_literal_field(
+    out: &mut String,
+    key: &str,
+    docs: &str,
+    deprecated: Option<&Deprecated>,
+    value: &str,
+) {
+    // A field with nothing to say gets no comment at all.
+    if !docs.is_empty() || deprecated.is_some() {
+        let mut lines = docs.lines();
+        let (first, second) = (lines.next(), lines.next());
+        // One line with no deprecation fits on the `/**` line itself.
+        if deprecated.is_none() && first.is_some() && second.is_none() {
+            out.push_str("\t/** ");
+            write_jsdoc_text(out, first.unwrap_or_default());
+            out.push_str(" */\n");
+        } else {
+            out.push_str("\t/**\n");
+            for line in docs.lines() {
+                out.push_str("\t * ");
+                write_jsdoc_text(out, line);
+                out.push('\n');
+            }
+
+            if let Some(deprecated) = deprecated {
+                out.push_str("\t * @deprecated");
+                // A note of only whitespace is dropped rather than left dangling, which is
+                // what `specta_typescript` does.
+                if let Some(note) = deprecated
+                    .note
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|note| !note.is_empty())
+                {
+                    out.push(' ');
+                    out.push_str(note);
+                }
+                out.push('\n');
+            }
+
+            out.push_str("\t */\n");
+        }
+    }
+
+    out.push('\t');
+    write_object_literal_key(out, key);
+    out.push_str(": ");
+    out.push_str(value);
+}
+
+/// Append JSDoc text, escaping a `*/` that would close the comment early.
+fn write_jsdoc_text(out: &mut String, text: &str) {
+    if text.contains("*/") {
+        out.push_str(&text.replace("*/", "*\\/"));
+    } else {
+        out.push_str(text);
+    }
+}
+
+/// Append `key` as an object literal property name, quoted when it is not an identifier.
+///
+/// This matches `sanitise_key` in `specta_typescript`, including how it escapes the quoted
+/// form. Accessors and event names come from user input via `Casing`, so the quoting rules
+/// have to be the renderer's rather than `write_js_string_literal`'s JSON ones.
+fn write_object_literal_key(out: &mut String, key: &str) {
+    if is_js_identifier(key) {
+        out.push_str(key);
+        return;
+    }
+
+    out.push('"');
+    for ch in key.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            ch if ch.is_control() => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                let value = ch as u32;
+                out.push_str("\\u");
+                for shift in [12, 8, 4, 0] {
+                    out.push(HEX[((value >> shift) & 0xf) as usize] as char);
+                }
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+}
+
 /// An accessor or IPC payload key as it should appear in an object literal or type.
 ///
 /// Accessors are usually plain identifiers, but [`Casing::KebabCase`](crate::Casing)
@@ -1298,16 +1440,31 @@ fn mock_handlers_declaration(
     exporter: &FrameworkExporter,
     semantic_types_runtime_types: &Types,
     jsdoc: bool,
+    rendered_types: &mut RenderedReferences,
 ) -> Result<String, Error> {
     let mut handlers = Vec::new();
 
     for (command, accessor) in cfg.commands.iter().zip(accessors) {
         let key = js_object_key(accessor);
-        let (arguments, result) =
-            mock_handler_signature(command, exporter, cfg, semantic_types_runtime_types)?;
-        handlers.push(format!(
-            "{key}: {arguments} => {result} | Promise<{result}>,"
-        ));
+        let (arguments, result) = mock_handler_signature(
+            command,
+            exporter,
+            cfg,
+            semantic_types_runtime_types,
+            rendered_types,
+        )?;
+        let mut handler = String::with_capacity(
+            key.len() + arguments.len() + result.len() * 2 + " =>  | Promise<>,".len(),
+        );
+        handler.push_str(&key);
+        handler.push_str(": ");
+        handler.push_str(&arguments);
+        handler.push_str(" => ");
+        handler.push_str(&result);
+        handler.push_str(" | Promise<");
+        handler.push_str(&result);
+        handler.push_str(">,");
+        handlers.push(handler);
     }
 
     let mut out = String::new();
@@ -1318,7 +1475,9 @@ fn mock_handlers_declaration(
     if jsdoc {
         out.push_str("/**\n * @typedef {{\n");
         for handler in &handlers {
-            out.push_str(&format!(" *     {handler}\n"));
+            out.push_str(" *     ");
+            out.push_str(handler);
+            out.push('\n');
         }
         out.push_str(" * }} MockCommandHandlers\n */\n");
     } else {
@@ -1327,7 +1486,9 @@ fn mock_handlers_declaration(
         );
         out.push_str("export type MockCommandHandlers = {\n");
         for handler in &handlers {
-            out.push_str(&format!("    {handler}\n"));
+            out.push_str("    ");
+            out.push_str(handler);
+            out.push('\n');
         }
         out.push_str("};\n");
     }
@@ -1343,6 +1504,7 @@ fn command_arguments(
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
     reserved_names: &[&str],
+    rendered_types: &mut RenderedReferences,
 ) -> Result<Vec<(String, String)>, Error> {
     let mut arguments = Vec::with_capacity(command.args.len());
     for arg in &command.args {
@@ -1354,7 +1516,7 @@ fn command_arguments(
         });
         arguments.push((
             name,
-            render_reference_dt_for_phase(
+            rendered_types.render(
                 &arg.ty,
                 Phase::Deserialize,
                 Phase::Serialize,
@@ -1446,6 +1608,7 @@ fn mock_handler_signature(
     exporter: &FrameworkExporter,
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
+    rendered_types: &mut RenderedReferences,
 ) -> Result<(String, String), Error> {
     validate_mock_transforms(command, exporter, cfg, semantic_types_runtime_types)?;
 
@@ -1457,7 +1620,7 @@ fn mock_handler_signature(
         .map(|arg| {
             Ok((
                 arg.name.to_string(),
-                render_reference_dt_for_phase(
+                rendered_types.render(
                     &arg.ty,
                     Phase::Deserialize,
                     Phase::Serialize,
@@ -1472,14 +1635,17 @@ fn mock_handler_signature(
     let arguments = if arguments.is_empty() {
         "()".to_string()
     } else {
-        format!(
-            "(args: {{ {} }})",
-            arguments
-                .iter()
-                .map(|(name, dt)| format!("{}: {dt}", js_object_key(name)))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )
+        let mut rendered = String::from("(args: { ");
+        for (index, (name, dt)) in arguments.iter().enumerate() {
+            if index > 0 {
+                rendered.push_str("; ");
+            }
+            rendered.push_str(&js_object_key(name));
+            rendered.push_str(": ");
+            rendered.push_str(dt);
+        }
+        rendered.push_str(" })");
+        rendered
     };
 
     // A handler returns the command's success value: for a `Result`, that is the `Ok`
@@ -1499,7 +1665,7 @@ fn mock_handler_signature(
                 cfg,
                 semantic_types_runtime_types,
             );
-            render_reference_dt_for_phase(
+            rendered_types.render(
                 dt,
                 if result_semantic_type {
                     Phase::Deserialize
@@ -2296,6 +2462,60 @@ fn has_semantic_type_for_phase(
     semantic_types_runtime_types: &Types,
 ) -> bool {
     apply_semantic_type_for_phase(dt, phase, input, semantic_types_runtime_types, cfg).is_some()
+}
+
+/// Memoises [`render_reference_dt_for_phase`] for one runtime build.
+///
+/// The same types are rendered several times: an argument for the accessor and again for
+/// the mock handler's signature, a result for the call, the JSDoc `@returns` and the mock.
+/// Without semantic types the text depends only on the datatype and the serde phase, so
+/// earlier renders can be reused. A semantic rule can reshape a type at its use site, which
+/// is why that configuration keeps rendering from scratch.
+#[derive(Default)]
+struct RenderedReferences {
+    /// One entry per distinct datatype and phase. Looked up linearly because an export has
+    /// few distinct types, and a hit costs a string copy instead of a render. The key is
+    /// copied once when inserted rather than once per lookup.
+    entries: Vec<(DataType, Phase, String)>,
+}
+
+impl RenderedReferences {
+    fn render(
+        &mut self,
+        dt: &DataType,
+        serde_phase: Phase,
+        semantic_type_phase: Phase,
+        exporter: &FrameworkExporter,
+        cfg: &BuilderConfiguration,
+        semantic_types_runtime_types: &Types,
+    ) -> Result<String, Error> {
+        let cacheable = cfg.semantic_types.is_none();
+
+        if cacheable
+            && let Some((_, _, rendered)) = self
+                .entries
+                .iter()
+                .find(|(cached, phase, _)| *phase == serde_phase && cached == dt)
+        {
+            return Ok(rendered.clone());
+        }
+
+        let rendered = render_reference_dt_for_phase(
+            dt,
+            serde_phase,
+            semantic_type_phase,
+            exporter,
+            cfg,
+            semantic_types_runtime_types,
+        )?;
+
+        if cacheable {
+            self.entries
+                .push((dt.clone(), serde_phase, rendered.clone()));
+        }
+
+        Ok(rendered)
+    }
 }
 
 fn render_reference_dt_for_phase(
@@ -3752,5 +3972,140 @@ mod tests {
             .expect("JSDoc module documentation is not a binding");
 
         fs::remove_dir_all(dir).expect("failed to remove test output directory");
+    }
+
+    /// The `commands`, `events` and `tauriEvents` literals are written by
+    /// `write_object_literal_field` rather than being rendered from a synthetic `Struct`, so
+    /// these pin that writer to what `specta_typescript` renders for the equivalent struct.
+    mod object_literal_fields {
+        use specta::Types;
+        use specta::datatype::{Deprecated, Field, Struct};
+        use specta_typescript::{Exporter, JSDoc, Typescript, define, primitives};
+
+        use super::super::write_object_literal_field;
+
+        /// `(key, docs, deprecated, raw value)` for one field.
+        type Spec = (&'static str, &'static str, Option<Deprecated>, &'static str);
+
+        /// Render the fields through `specta_typescript`, the way `runtime` used to.
+        fn via_specta(fields: &[Spec], jsdoc: bool) -> String {
+            let mut s = Struct::named();
+            for (key, docs, deprecated, value) in fields {
+                let mut field = Field::new(define(*value).into());
+                field.docs = (*docs).into();
+                field.deprecated = deprecated.clone();
+                s = s.field(*key, field);
+            }
+
+            let exporter: Exporter = if jsdoc {
+                JSDoc::default().into()
+            } else {
+                Typescript::default().into()
+            };
+            primitives::reference(&exporter, &Types::default(), &s.build())
+                .expect("failed to render the reference struct")
+        }
+
+        /// Render the fields the way `runtime` now writes them.
+        fn via_writer(fields: &[Spec]) -> String {
+            let mut out = String::from("{");
+            for (key, docs, deprecated, value) in fields {
+                out.push('\n');
+                write_object_literal_field(&mut out, key, docs, deprecated.as_ref(), value);
+                out.push(',');
+            }
+            out.push_str("\n}");
+            out
+        }
+
+        #[test]
+        fn matches_specta_typescript() {
+            let mut noted = Deprecated::new();
+            noted.note = Some("use `other` instead".into());
+            let mut blank_note = Deprecated::new();
+            blank_note.note = Some("  \n ".into());
+            let mut closing_note = Deprecated::new();
+            closing_note.note = Some("see a /* b */".into());
+
+            let cases: Vec<(&str, Vec<Spec>)> = vec![
+                ("no docs", vec![("plain", "", None, "(a: string) => a")]),
+                (
+                    "single-line docs",
+                    vec![("greet", "A greeting.", None, "x")],
+                ),
+                (
+                    "docs ending in a newline",
+                    vec![("greet", "A greeting.\n", None, "x")],
+                ),
+                (
+                    "multi-line docs",
+                    vec![("greet", "First line.\nSecond line.", None, "x")],
+                ),
+                ("blank doc lines", vec![("greet", "\n\n", None, "x")]),
+                (
+                    "docs closing the comment",
+                    vec![("greet", "a */ b\nc */", None, "x")],
+                ),
+                (
+                    "deprecated without a note",
+                    vec![("greet", "", Some(Deprecated::new()), "x")],
+                ),
+                (
+                    "deprecated with a note",
+                    vec![("greet", "", Some(noted.clone()), "x")],
+                ),
+                (
+                    "deprecated with a whitespace-only note",
+                    vec![("greet", "", Some(blank_note.clone()), "x")],
+                ),
+                (
+                    "deprecated over single-line docs",
+                    vec![("greet", "A greeting.", Some(noted.clone()), "x")],
+                ),
+                (
+                    "deprecated note closing the comment",
+                    vec![("greet", "", Some(closing_note.clone()), "x")],
+                ),
+                (
+                    "keys that are not identifiers",
+                    vec![
+                        ("hello-world", "", None, "x"),
+                        ("with space", "", None, "x"),
+                        ("0leading", "", None, "x"),
+                        ("", "", None, "x"),
+                        ("café", "", None, "x"),
+                    ],
+                ),
+                (
+                    "keys needing an escape",
+                    vec![
+                        ("a\"b", "", None, "x"),
+                        ("a\\b", "", None, "x"),
+                        ("a\nb", "", None, "x"),
+                        ("a\tb", "", None, "x"),
+                        ("a\u{2028}b", "", None, "x"),
+                        ("a\u{7}b", "", None, "x"),
+                    ],
+                ),
+                (
+                    "several fields",
+                    vec![
+                        ("one", "first", None, "1"),
+                        ("two", "", Some(Deprecated::new()), "2"),
+                    ],
+                ),
+                ("empty value", vec![("key", "", None, "")]),
+            ];
+
+            for (label, fields) in &cases {
+                for jsdoc in [false, true] {
+                    assert_eq!(
+                        via_writer(fields),
+                        via_specta(fields, jsdoc),
+                        "field layout differs for {label} (jsdoc: {jsdoc})"
+                    );
+                }
+            }
+        }
     }
 }
