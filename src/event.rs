@@ -10,19 +10,38 @@ use tauri::{Emitter, EventId, EventTarget, Listener, Manager, Runtime};
 
 use crate::name::resolve_tauri_event_name;
 
+/// An event registered by `collect_events!`, before its type metadata is built.
+#[derive(Clone)]
+pub(crate) struct EventRegistration {
+    /// The Rust type's `type_name`, used to make duplicate errors actionable.
+    pub(crate) type_name: &'static str,
+    /// Builds the event's type metadata and returns its `TypeId`.
+    pub(crate) build: fn(&mut Types) -> (TypeId, Reference),
+}
+
+/// One event type that was registered under a name another type already used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DuplicateEvent {
+    /// The duplicated Tauri event name.
+    pub(crate) name: &'static str,
+    /// The Rust type that registered the name first.
+    pub(crate) first: &'static str,
+    /// The Rust type whose registration was rejected.
+    pub(crate) duplicate: &'static str,
+}
+
 /// A wrapper around the output of the `collect_events` macro.
 ///
 /// This acts to seal the implementation details of the macro.
 #[derive(Clone, Default)]
-#[allow(clippy::type_complexity)]
 pub struct Events {
-    pub(crate) events: BTreeMap<&'static str, fn(&mut Types) -> (TypeId, Reference)>,
-    /// Names registered more than once in one collection.
+    pub(crate) events: BTreeMap<&'static str, EventRegistration>,
+    /// Event types registered more than once in one collection.
     ///
     /// The first registration is kept and the conflict is reported by
     /// [`Builder::mount_events`](crate::Builder::mount_events) and by export, so a
     /// duplicate does not abort setup.
-    pub(crate) duplicate_names: Vec<&'static str>,
+    pub(crate) duplicates: Vec<DuplicateEvent>,
 }
 
 impl Events {
@@ -33,7 +52,7 @@ impl Events {
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         self.events.extend(other.events);
-        self.duplicate_names.extend(other.duplicate_names);
+        self.duplicates.extend(other.duplicates);
         self
     }
 }

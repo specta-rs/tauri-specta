@@ -2,7 +2,7 @@ use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
 
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
-    event::EventRegistryMeta,
+    event::{DuplicateEvent, EventRegistryMeta},
     name::{is_valid_tauri_event_name, resolve_tauri_event_name},
 };
 use serde::Serialize;
@@ -152,10 +152,9 @@ impl TypeRegistration {
                 cfg.events = events
                     .events
                     .iter()
-                    .map(|(name, build)| (*name, build(&mut cfg.types)))
+                    .map(|(name, registration)| (*name, (registration.build)(&mut cfg.types)))
                     .collect();
-                cfg.duplicate_event_names
-                    .clone_from(&events.duplicate_names);
+                cfg.duplicate_events.clone_from(&events.duplicates);
             }
             Self::ExplicitType(register) => register(&mut cfg.types),
             Self::ExplicitTypes(types) => cfg.types.extend(types),
@@ -175,8 +174,8 @@ pub struct BuilderConfiguration {
     pub error_handling: ErrorHandlingMode,
     /// Event names mapped to their type metadata.
     pub events: BTreeMap<&'static str, (TypeId, Reference)>,
-    /// Event names registered more than once in one collection, reported at mount/export.
-    pub(crate) duplicate_event_names: Vec<&'static str>,
+    /// Event types registered more than once in one collection, reported at mount/export.
+    pub(crate) duplicate_events: Vec<DuplicateEvent>,
     /// Collected Specta types referenced by commands, events, and manual registrations.
     pub types: Types,
     /// Constants exported alongside generated bindings.
@@ -256,11 +255,15 @@ pub enum MountEventsError {
     ///
     /// Only the first type could ever be reached, so the collection is rejected.
     #[error(
-        "Event '{event}' is registered more than once in this collection. Give each Rust event type a distinct name with `#[tauri_specta(event_name = ...)]`."
+        "Event '{event}' is registered by both '{first}' and '{duplicate}'. Only one of them could ever be reached, so give each Rust event type a distinct name with `#[tauri_specta(event_name = ...)]`."
     )]
     DuplicateEventName {
         /// The duplicated event name.
         event: &'static str,
+        /// The Rust type that registered the name first.
+        first: &'static str,
+        /// The Rust type whose registration was rejected.
+        duplicate: &'static str,
     },
     /// An event type is already mounted under a different namespace on this app.
     ///
@@ -300,7 +303,7 @@ impl<R: Runtime> Builder<R> {
             // when multiple registrations supply the same type.
             self.type_registrations.remove(index);
             self.cfg.types = Types::default();
-            self.cfg.duplicate_event_names.clear();
+            self.cfg.duplicate_events.clear();
             for previous in &self.type_registrations {
                 previous.apply(&self.commands, &mut self.cfg);
             }
@@ -578,6 +581,21 @@ impl<R: Runtime> Builder<R> {
         move |invoke| commands(invoke)
     }
 
+    /// The first event whose resolved Tauri name is not one Tauri accepts.
+    fn first_invalid_event_name(&self) -> Option<(&'static str, String)> {
+        let plugin_name = self.cfg.plugin_name;
+        self.cfg
+            .events
+            .keys()
+            .find(|name| !is_valid_tauri_event_name(&resolve_tauri_event_name(plugin_name, name)))
+            .map(|&event| {
+                (
+                    event,
+                    resolve_tauri_event_name(plugin_name, event).into_owned(),
+                )
+            })
+    }
+
     /// Mount all of the events in the builder onto a Tauri app.
     ///
     /// This should be called within [`tauri::Builder::setup`](tauri::Builder::setup) like the
@@ -626,26 +644,22 @@ impl<R: Runtime> Builder<R> {
     ///     .expect("error while running tauri application");
     /// ```
     pub fn mount_events(&self, handle: &impl Manager<R>) -> Result<(), MountEventsError> {
-        if let Some(&event) = self.cfg.duplicate_event_names.first() {
-            return Err(MountEventsError::DuplicateEventName { event });
+        if let Some(duplicate) = self.cfg.duplicate_events.first() {
+            return Err(MountEventsError::DuplicateEventName {
+                event: duplicate.name,
+                first: duplicate.first,
+                duplicate: duplicate.duplicate,
+            });
         }
-
-        let plugin_name = self.cfg.plugin_name;
 
         // Tauri only validates the name when the event is first used, where `emit` returns an
         // error and `listen` panics. Check it before touching Tauri state so an invalid
         // config cannot leave a half-mounted registry behind.
-        if let Some(&event) =
-            self.cfg.events.keys().find(|name| {
-                !is_valid_tauri_event_name(&resolve_tauri_event_name(plugin_name, name))
-            })
-        {
-            return Err(MountEventsError::InvalidEventName {
-                event,
-                resolved: resolve_tauri_event_name(plugin_name, event).into_owned(),
-            });
+        if let Some((event, resolved)) = self.first_invalid_event_name() {
+            return Err(MountEventsError::InvalidEventName { event, resolved });
         }
 
+        let plugin_name = self.cfg.plugin_name;
         let registry = EventRegistry::get_or_manage(handle);
         let mut map = registry.0.write().expect("Failed to lock EventRegistry");
 
@@ -674,6 +688,13 @@ impl<R: Runtime> Builder<R> {
 
     /// Export the bindings to the filesystem using the provided exporter.
     ///
+    /// # Errors
+    ///
+    /// Returns an error from `language` when it cannot write the bindings. The export also
+    /// fails before `language.export` runs when the builder recorded something the bindings
+    /// cannot describe: a duplicate event name, an event name Tauri cannot use, or a
+    /// constant whose value could not be serialized.
+    ///
     /// # Example
     /// ```rust,no_run
     /// use tauri_specta::{Builder, collect_commands, collect_events};
@@ -693,11 +714,22 @@ impl<R: Runtime> Builder<R> {
         language: L,
         path: impl AsRef<Path>,
     ) -> Result<(), L::Error> {
-        if let Some(&event) = self.cfg.duplicate_event_names.first() {
+        if let Some(duplicate) = self.cfg.duplicate_events.first() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "event '{event}' is registered more than once in this collection, so the bindings can't describe it. Give each Rust event type a distinct name."
+                    "event '{}' is registered by both '{}' and '{}', so the bindings can't describe it. Give each Rust event type a distinct name with `#[tauri_specta(event_name = ...)]`.",
+                    duplicate.name, duplicate.first, duplicate.duplicate
+                ),
+            )
+            .into());
+        }
+
+        if let Some((event, resolved)) = self.first_invalid_event_name() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "event '{event}' would export as '{resolved}', which is not a valid Tauri event name. Tauri only accepts alphanumeric characters, '-', '/', ':' and '_', so change the event's `#[tauri_specta(event_name = ...)]` or the plugin name."
                 ),
             )
             .into());

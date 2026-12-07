@@ -5,7 +5,9 @@
 
 use std::{
     any::Any,
+    io,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -15,7 +17,19 @@ use std::{
 use serde::Serialize;
 use specta::Type;
 use tauri::{App, Listener, test::MockRuntime};
-use tauri_specta::{Builder, Event, collect_events};
+use tauri_specta::{Builder, BuilderConfiguration, Event, LanguageExt, collect_events};
+
+/// Accepts every export. Used to prove `Builder::export` rejects a broken builder before
+/// handing it to the language, including languages defined outside this crate.
+struct NoopExporter;
+
+impl LanguageExt for NoopExporter {
+    type Error = io::Error;
+
+    fn export(self, _: &BuilderConfiguration, _: &Path) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
 
 #[derive(Clone, Serialize, Type, Event)]
 struct Shared(u32);
@@ -184,11 +198,10 @@ fn rejects_a_duplicate_name_in_one_collection() {
     let error = builder
         .mount_events(&app)
         .expect_err("two types cannot share one event name in one collection");
-    assert!(error.to_string().contains("'duplicate-name'"), "{error}");
-    assert!(
-        error.to_string().contains("registered more than once"),
-        "{error}"
-    );
+    let message = error.to_string();
+    assert!(message.contains("'duplicate-name'"), "{message}");
+    assert!(message.contains("DuplicateA"), "{message}");
+    assert!(message.contains("DuplicateB"), "{message}");
 
     // The registry is untouched, so a valid builder still mounts.
     let delivered = count_deliveries(&app, "shared");
@@ -207,6 +220,36 @@ struct InvalidName(u32);
 // mount-time check must also catch a hand-written implementation.
 impl Event for InvalidName {
     const NAME: &'static str = "invalid event name";
+}
+
+#[test]
+fn export_rejects_a_duplicate_name_in_one_collection() {
+    // A custom language proves the check lives in `Builder::export`, not in the built-in
+    // JS/TS exporter, so a third-party exporter cannot silently drop an event either.
+    let builder = Builder::<MockRuntime>::new().events(collect_events![DuplicateA, DuplicateB]);
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("the bindings cannot describe two types with one event name");
+    let message = error.to_string();
+    assert!(message.contains("'duplicate-name'"), "{message}");
+    assert!(message.contains("DuplicateA"), "{message}");
+    assert!(message.contains("DuplicateB"), "{message}");
+}
+
+#[test]
+fn export_rejects_an_event_name_tauri_cannot_use() {
+    let builder = Builder::<MockRuntime>::new()
+        .plugin_name("not a plugin")
+        .events(collect_events![Shared]);
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("an unusable event name must not reach the bindings");
+    assert!(
+        error.to_string().contains("'plugin:not a plugin:shared'"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -260,7 +303,7 @@ fn remounting_after_an_emit_keeps_delivering() {
         .expect("the first mount succeeds");
     Shared(1).emit(&app).unwrap();
 
-    // The first emit populates the cached Tauri name. A second mount must keep it.
+    // The entry is replaced on remount; delivery must keep working under the same name.
     builder.mount_events(&app).expect("remounting succeeds");
     Shared(2).emit(&app).unwrap();
 

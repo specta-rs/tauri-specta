@@ -656,7 +656,7 @@ pub mod internal {
     /// called by `collect_events` to register events to an `Events`
     #[allow(clippy::panic)]
     pub fn register_event<E: Event>(events: &mut Events) {
-        let definition: fn(&mut Types) -> (TypeId, specta::datatype::Reference) = |types| {
+        let build: fn(&mut Types) -> (TypeId, specta::datatype::Reference) = |types| {
             (
                 TypeId::of::<E>(),
                 match E::definition(types) {
@@ -665,15 +665,30 @@ pub mod internal {
                 },
             )
         };
+        let registration = crate::event::EventRegistration {
+            type_name: std::any::type_name::<E>(),
+            build,
+        };
 
         // Keep the first type and record the conflict. The panic here used to abort
         // builder construction; mount and export report it instead.
-        if events.events.contains_key(E::NAME) {
-            if !events.duplicate_names.contains(&E::NAME) {
-                events.duplicate_names.push(E::NAME);
+        match events.events.get(E::NAME) {
+            Some(first) => {
+                if !events
+                    .duplicates
+                    .iter()
+                    .any(|duplicate| duplicate.name == E::NAME)
+                {
+                    events.duplicates.push(crate::event::DuplicateEvent {
+                        name: E::NAME,
+                        first: first.type_name,
+                        duplicate: registration.type_name,
+                    });
+                }
             }
-        } else {
-            events.events.insert(E::NAME, definition);
+            None => {
+                events.events.insert(E::NAME, registration);
+            }
         }
     }
 }
