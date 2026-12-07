@@ -170,9 +170,9 @@
 //! Ordinary commands, events, semantic channel payload transforms, and query
 //! exports use the shared implementation on the published frontend APIs.
 //!
-//! Tauri Specta's range admits earlier 3.0.0 alphas, but only alpha.6 is tested;
-//! newer alphas and v3 stable need a tested dependency-bound update. Pin the
-//! exact version, as every v3 snippet above does.
+//! Tauri Specta's range admits every 3.0.0 alpha, but only alpha.6 is tested;
+//! v3 betas and v3 stable need a tested dependency-bound update. Pin the exact
+//! version, as every v3 snippet above does.
 //!
 //! Disabling default features without adding a Tauri dependency of your own leaves
 //! the selection to Cargo's highest match, which is the v3 prerelease.
@@ -518,14 +518,12 @@
 //! This enables you to support richer types which have a non-JSON runtime shape for example [`Date`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date), [`Uint8Array`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Uint8Array), or [`URL`](https://developer.mozilla.org/en-US/docs/Web/API/URL).
 //!
 //! To enable this feature pass in a configuration, like the following:
-//! ```rs
+//! ```rust
 //! use specta_typescript::semantic;
 //!
-//! tauri_specta::Builder::new()
+//! let builder = tauri_specta::Builder::<tauri::Wry>::new()
 //!     // This will enable the built-in rules. Refer to the `semantic` module docs for more information.
-//!     .semantic_types(semantic::Types::default())
-//!     // ...
-//! #;
+//!     .semantic_types(semantic::Configuration::default());
 //! ```
 //!
 //! Checkout the [`semantic`](specta_typescript::semantic) module docs for more information.
