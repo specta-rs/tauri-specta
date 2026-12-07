@@ -1,8 +1,7 @@
 use std::{
     any::TypeId,
-    borrow::Cow,
     collections::{BTreeMap, HashMap},
-    sync::RwLock,
+    sync::{Arc, RwLock},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -11,12 +10,39 @@ use tauri::{Emitter, EventId, EventTarget, Listener, Manager, Runtime};
 
 use crate::name::resolve_tauri_event_name;
 
-/// A wrapper around the output of the `collect_commands` macro.
+/// An event registered by `collect_events!`, before its type metadata is built.
+#[derive(Clone)]
+pub(crate) struct EventRegistration {
+    /// The Rust type's `type_name`, used to make duplicate errors actionable.
+    pub(crate) type_name: &'static str,
+    /// Builds the event's type metadata and returns its `TypeId`.
+    pub(crate) build: fn(&mut Types) -> (TypeId, Reference),
+}
+
+/// One event type that was registered under a name another type already used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DuplicateEvent {
+    /// The duplicated Tauri event name.
+    pub(crate) name: &'static str,
+    /// The Rust type that registered the name first.
+    pub(crate) first: &'static str,
+    /// The Rust type whose registration was rejected.
+    pub(crate) duplicate: &'static str,
+}
+
+/// A wrapper around the output of the `collect_events` macro.
 ///
 /// This acts to seal the implementation details of the macro.
 #[derive(Clone, Default)]
-#[allow(clippy::type_complexity)]
-pub struct Events(pub(crate) BTreeMap<&'static str, fn(&mut Types) -> (TypeId, Reference)>);
+pub struct Events {
+    pub(crate) events: BTreeMap<&'static str, EventRegistration>,
+    /// Event types registered more than once in one collection.
+    ///
+    /// The first registration is kept and the conflict is reported by
+    /// [`Builder::mount_events`](crate::Builder::mount_events) and by export, so a
+    /// duplicate does not abort setup.
+    pub(crate) duplicates: Vec<DuplicateEvent>,
+}
 
 impl Events {
     /// Combines two event collections.
@@ -25,7 +51,8 @@ impl Events {
     /// `other` replaces the event in `self`.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
-        self.0.extend(other.0);
+        self.events.extend(other.events);
+        self.duplicates.extend(other.duplicates);
         self
     }
 }
@@ -33,6 +60,22 @@ impl Events {
 #[derive(Default)]
 pub(crate) struct EventRegistryMeta {
     pub plugin_name: Option<&'static str>,
+    /// The Tauri name, resolved once when the event is mounted.
+    ///
+    /// A plugin namespace makes the name differ from `E::NAME`, and an app may emit an
+    /// event thousands of times, so the resolved name is stored here rather than rebuilt
+    /// on every dispatch. It is shared behind an `Arc` so a dispatch can drop the registry
+    /// lock before calling into Tauri instead of holding it across user code.
+    name: Arc<str>,
+}
+
+impl EventRegistryMeta {
+    pub fn new(plugin_name: Option<&'static str>, name: &str) -> Self {
+        Self {
+            plugin_name,
+            name: Arc::from(&*resolve_tauri_event_name(plugin_name, name)),
+        }
+    }
 }
 
 /// A struct for managing events that is put into Tauri's state.
@@ -42,17 +85,16 @@ pub(crate) struct EventRegistry(pub(crate) RwLock<HashMap<TypeId, EventRegistryM
 impl EventRegistry {
     /// gets the name of the event (taking into account plugin prefixes) and ensuring it was correctly mounted to the current app.
     #[allow(clippy::panic)]
-    pub fn get_event_name<E: Event, R: Runtime>(handle: &impl Manager<R>) -> Cow<'static, str> {
+    pub fn get_event_name<E: Event, R: Runtime>(handle: &impl Manager<R>) -> Arc<str> {
         let this = handle.try_state::<EventRegistry>().expect(
             "EventRegistry not found in Tauri state - Did you forget to call Builder::mount_events?",
         ).inner();
 
         let map = this.0.read().expect("Failed to read EventRegistry");
-        let meta = map
-            .get(&TypeId::of::<E>())
-            .unwrap_or_else(|| panic!("Event {} not found in registry!", E::NAME));
-
-        resolve_tauri_event_name(meta.plugin_name, E::NAME)
+        map.get(&TypeId::of::<E>())
+            .unwrap_or_else(|| panic!("Event {} not found in registry!", E::NAME))
+            .name
+            .clone()
     }
 
     pub fn get_or_manage<R: Runtime>(handle: &impl Manager<R>) -> tauri::State<'_, Self> {
@@ -125,7 +167,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.listen(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -137,7 +179,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.listen_any(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -149,7 +191,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.once(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
@@ -163,7 +205,7 @@ pub trait Event: Type + 'static {
         Self: DeserializeOwned,
     {
         handle.once_any(
-            EventRegistry::get_event_name::<Self, _>(handle),
+            String::from(&*EventRegistry::get_event_name::<Self, _>(handle)),
             make_handler!(handler),
         )
     }
