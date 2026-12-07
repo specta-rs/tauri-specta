@@ -92,6 +92,9 @@ impl LanguageExt for specta_typescript::JSDoc {
 /// the graph is moved out of that clone instead of being copied a second time. That is only
 /// safe without semantic types: `runtime` re-derives the semantic runtime type graph from
 /// `cfg.types`, so it still needs the original there.
+///
+/// Without semantic types this leaves `cfg.types` empty, so callers must not read it after
+/// the call. Any later code that needs the graph must use the returned value instead.
 fn export_types(cfg: &mut BuilderConfiguration) -> Types {
     if cfg.semantic_types.is_some() {
         return hide_ipc_standins(hide_unused_std_result_type(cfg, cfg.types.clone()));
@@ -131,22 +134,6 @@ fn runtime(
     // events and user types. The always-emitted runtime is about 4 KB on its own; each
     // command adds its accessor, and a JSDoc export adds the signature again in
     // `@param`/`@returns` documentation. The buffer grows as it is written.
-    if let Some(name) = cfg.duplicate_event_names.first() {
-        return Err(Error::framework(
-            format!(
-                "event '{name}' is registered more than once in this collection, so the bindings can't describe it. Give each Rust event type a distinct name."
-            ),
-            "",
-        ));
-    }
-
-    if let Some((name, error)) = cfg.constant_errors.first() {
-        return Err(Error::framework(
-            format!("failed to serialize constant '{name}' for the bindings: {error}"),
-            "",
-        ));
-    }
-
     let mut out = String::new();
     let mut needs_channel_mapping = false;
 
@@ -2431,7 +2418,7 @@ fn is_reserved_ndt_name(name: &str, jsdoc: bool, mocks: bool) -> bool {
 /// emitted verbatim and is neither renamed nor quoted. That means it has to be a valid
 /// JavaScript binding name, it must not be one of the runtime names in `emitted`, which are
 /// exactly the ones this export declares for its configuration, and it must not shadow a
-/// global in `shadowed_globals` that emitted runtime code reads.
+/// global that emitted runtime code reads, as reported by `shadows_global`.
 fn validate_constant_name(
     key: &str,
     emitted: &[Cow<'_, str>],

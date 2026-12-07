@@ -1,4 +1,4 @@
-use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, path::Path};
+use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
 
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
@@ -690,6 +690,24 @@ impl<R: Runtime> Builder<R> {
         language: L,
         path: impl AsRef<Path>,
     ) -> Result<(), L::Error> {
+        if let Some(&event) = self.cfg.duplicate_event_names.first() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "event '{event}' is registered more than once in this collection, so the bindings can't describe it. Give each Rust event type a distinct name."
+                ),
+            )
+            .into());
+        }
+
+        if let Some((name, error)) = self.cfg.constant_errors.first() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("failed to serialize constant '{name}' for the bindings: {error}"),
+            )
+            .into());
+        }
+
         language.export(&self.cfg, path.as_ref())
     }
 }
