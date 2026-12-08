@@ -266,37 +266,20 @@ impl<T: Type> CommandResult<SpectaResultMarker> for T {
 }
 
 /// Marker for an `async fn` result, whose value is the future's output.
+///
+/// A missing `specta::Type` on the awaited output surfaces as
+/// `impl Future<Output = T>: CommandResult<_>`, so the diagnostic on
+/// [`CommandResult`] is the one that has to explain the fix.
 #[doc(hidden)]
 pub enum FutureResultMarker {}
 
 impl<F> CommandResult<FutureResultMarker> for F
 where
     F: Future,
-    F::Output: AsyncCommandResult,
+    F::Output: Type,
 {
     fn to_datatype(types: &mut Types) -> Option<DataType> {
-        F::Output::to_datatype(types)
-    }
-}
-
-/// The awaited output of an `async fn` command.
-///
-/// This exists separately from [`CommandResult`] because the marker parameter picks
-/// between the synchronous and asynchronous shapes before the output is involved.
-///
-/// It has no `#[diagnostic::on_unimplemented]` on purpose. rustc reports the
-/// outermost failing obligation, so a missing `specta::Type` here always surfaces as
-/// `impl Future<Output = T>: CommandResult<_>` and never reaches this trait. The
-/// diagnostic on [`CommandResult`] is the one that has to explain the fix.
-#[doc(hidden)]
-pub trait AsyncCommandResult {
-    /// `None` for a top-level unit, which Tauri sends as `void`.
-    fn to_datatype(types: &mut Types) -> Option<DataType>;
-}
-
-impl<T: Type> AsyncCommandResult for T {
-    fn to_datatype(types: &mut Types) -> Option<DataType> {
-        top_level_unit_as_void(T::definition(types))
+        top_level_unit_as_void(F::Output::definition(types))
     }
 }
 
