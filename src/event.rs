@@ -86,17 +86,8 @@ pub(crate) struct EventRegistry(pub(crate) RwLock<HashMap<TypeId, EventRegistryM
 
 impl EventRegistry {
     /// gets the name of the event (taking into account plugin prefixes) and ensuring it was correctly mounted to the current app.
-    #[allow(clippy::panic)]
     pub fn get_event_name<E: Event, R: Runtime>(handle: &impl Manager<R>) -> Arc<str> {
-        let this = handle.try_state::<EventRegistry>().expect(
-            "EventRegistry not found in Tauri state - Did you forget to call Builder::mount_events?",
-        ).inner();
-
-        let map = this.0.read().expect("Failed to read EventRegistry");
-        map.get(&TypeId::of::<E>())
-            .unwrap_or_else(|| panic!("Event {} not found in registry!", E::NAME))
-            .name
-            .clone()
+        get_event_name_by_id(handle, TypeId::of::<E>(), E::NAME)
     }
 
     pub fn get_or_manage<R: Runtime>(handle: &impl Manager<R>) -> tauri::State<'_, Self> {
@@ -106,6 +97,25 @@ impl EventRegistry {
 
         handle.state::<Self>()
     }
+}
+
+/// The registry lookup behind [`EventRegistry::get_event_name`], without the event
+/// type parameter so it is compiled once per runtime instead of once per event.
+#[allow(clippy::panic)]
+fn get_event_name_by_id<R: Runtime>(
+    handle: &impl Manager<R>,
+    id: TypeId,
+    name: &'static str,
+) -> Arc<str> {
+    let this = handle.try_state::<EventRegistry>().expect(
+        "EventRegistry not found in Tauri state - Did you forget to call Builder::mount_events?",
+    ).inner();
+
+    let map = this.0.read().expect("Failed to read EventRegistry");
+    map.get(&id)
+        .unwrap_or_else(|| panic!("Event {name} not found in registry!"))
+        .name
+        .clone()
 }
 
 /// A typed event that was emitted.
