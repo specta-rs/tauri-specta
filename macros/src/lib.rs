@@ -7,14 +7,12 @@ use heck::ToKebabCase;
 use proc_macro2::Span;
 use quote::{quote, quote_spanned};
 use syn::{
-    Attribute, DeriveInput, Generics, Ident, LitStr, Path, PathArguments, Token,
+    Attribute, Data, DeriveInput, Ident, LitStr, Path, PathArguments, Token,
     ext::IdentExt,
     parse::{Parse, ParseStream},
     parse_macro_input, parse_quote,
     punctuated::Punctuated,
 };
-
-use darling::FromDeriveInput;
 
 /// Collect commands and their types.
 ///
@@ -130,31 +128,54 @@ fn is_valid_event_name_character(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '-' | '/' | ':' | '_')
 }
 
-#[derive(Debug, FromDeriveInput)]
-#[darling(attributes(tauri_specta), supports(struct_any, enum_any))]
-struct EventOpts {
-    ident: Ident,
-    generics: Generics,
+/// Read the optional `event_name` override from `#[tauri_specta(event_name = "...")]`.
+///
+/// Parsing the one option the derive has by hand keeps `darling` — and the extra crates
+/// and proc macro it compiles — out of every user's build.
+fn parse_event_name(attrs: &[Attribute]) -> syn::Result<Option<String>> {
+    let mut event_name = None;
 
-    #[darling(default)]
-    event_name: Option<String>,
+    for attr in attrs {
+        if !attr.path().is_ident("tauri_specta") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("event_name") {
+                let value: LitStr = meta.value()?.parse()?;
+                event_name = Some(value.value());
+                Ok(())
+            } else {
+                Err(meta.error("unknown `tauri_specta` option, expected `event_name`"))
+            }
+        })?;
+    }
+
+    Ok(event_name)
 }
 
 #[proc_macro_derive(Event, attributes(tauri_specta))]
 pub fn derive_type(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);
-    let opts = match EventOpts::from_derive_input(&ast) {
-        Ok(options) => options,
-        Err(e) => {
-            return e.write_errors().into();
-        }
+
+    if let Data::Union(union) = &ast.data {
+        return syn::Error::new(
+            union.union_token.span,
+            "`Event` can only be derived for a struct or an enum",
+        )
+        .to_compile_error()
+        .into();
+    }
+
+    let event_name = match parse_event_name(&ast.attrs) {
+        Ok(event_name) => event_name,
+        Err(error) => return error.to_compile_error().into(),
     };
 
     let crate_ref = quote!(tauri_specta);
-    let ident = &opts.ident;
-    let mut generics = opts.generics;
+    let ident = &ast.ident;
+    let mut generics = ast.generics.clone();
 
-    let name_str_value = match opts.event_name {
+    let name_str_value = match event_name {
         Some(name_from_attr) => name_from_attr,
         None => ident.unraw().to_string().to_kebab_case(),
     };
