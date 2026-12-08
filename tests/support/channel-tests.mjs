@@ -153,6 +153,87 @@ export function channelTests({ Channel, mockIPC, clearMocks }, ts, js) {
       assert.match(uncaught[0].message, /handler boom/);
     });
 
+    test(`${name} handlers run with the channel as \`this\``, async () => {
+      // Tauri calls the handler as a method of the channel, so a `function` handler
+      // can reach it through `this`. The mapping keeps that for every way to set one.
+      mockIPC(() => {});
+      const seen = [];
+      function handler(payload) { seen.push([this, payload.url]); }
+
+      const constructed = new Channel(handler);
+      await api.commands.streamUrls(constructed);
+      send(constructed, { url: "https://constructed.example/" }, 0);
+
+      const late = new Channel();
+      await api.commands.streamUrls(late);
+      late.onmessage = handler;
+      send(late, { url: "https://late.example/" }, 0);
+
+      const frozen = Object.freeze(new Channel(handler));
+      await api.commands.streamUrls(frozen);
+      send(frozen, { url: "https://frozen.example/" }, 0);
+
+      assert.deepEqual(seen.map(([self]) => self), [constructed, late, frozen]);
+      assert.ok(seen.every(([, url]) => url instanceof URL));
+    });
+
+    test(`${name} a channel without a handler drops messages like Tauri's default`, async () => {
+      mockIPC(() => {});
+      const plain = new Channel();
+      const channel = new Channel();
+      await api.commands.streamUrls(channel);
+      // Tauri installs a no-op handler; the mapping reports that same function.
+      assert.equal(typeof channel.onmessage, "function");
+      assert.equal(channel.onmessage.length, plain.onmessage.length);
+
+      const uncaught = [];
+      process.setUncaughtExceptionCaptureCallback((error) => uncaught.push(error));
+      try {
+        send(channel, { url: "https://example.com/" }, 0);
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        process.setUncaughtExceptionCaptureCallback(null);
+      }
+      assert.deepEqual(uncaught, []);
+      end(channel, 1);
+      assert.equal(window.__TAURI_INTERNALS__.callbacks.has(channel.id), false);
+    });
+
+    test(`${name} a non-function handler fails like it does on a plain channel`, async () => {
+      // Tauri stores whatever is assigned, so a message to an `undefined` handler throws
+      // inside its delivery, is reported asynchronously, and later messages still arrive.
+      mockIPC(() => {});
+      const run = async (channel, command) => {
+        await command(channel);
+        channel.onmessage = undefined;
+        const readBack = channel.onmessage;
+        const values = [];
+        const uncaught = [];
+        process.setUncaughtExceptionCaptureCallback((error) => uncaught.push(error));
+        try {
+          send(channel, { url: "https://first.example/" }, 0);
+          channel.onmessage = (payload) => values.push(payload.url);
+          send(channel, { url: "https://second.example/" }, 1);
+          await new Promise((resolve) => setImmediate(resolve));
+        } finally {
+          process.setUncaughtExceptionCaptureCallback(null);
+        }
+        return { readBack, values, uncaught };
+      };
+
+      const plain = await run(new Channel(), api.commands.plainUrls);
+      const mapped = await run(new Channel(), api.commands.streamUrls);
+      assert.equal(plain.readBack, undefined);
+      assert.equal(mapped.readBack, undefined);
+      assert.equal(plain.uncaught.length, 1);
+      assert.equal(mapped.uncaught.length, 1);
+      assert.ok(mapped.uncaught[0] instanceof TypeError);
+      assert.deepEqual(plain.values, ["https://second.example/"]);
+      assert.equal(mapped.values.length, 1);
+      assert.ok(mapped.values[0] instanceof URL);
+      assert.equal(mapped.values[0].hostname, "second.example");
+    });
+
     test(`${name} mapping leaves enumeration and serialization unchanged`, async () => {
       mockIPC(() => {});
       const channel = new Channel();
@@ -168,6 +249,9 @@ export function channelTests({ Channel, mockIPC, clearMocks }, ts, js) {
       // The property the mapping adds is non-enumerable, which is what keeps the
       // three checks above identical to a plain Tauri channel.
       assert.equal(Object.getOwnPropertyDescriptor(channel, "onmessage").enumerable, false);
+      // Configurable like the prototype accessor it shadows, so test spies that
+      // redefine `onmessage` work the same as on a plain channel.
+      assert.equal(Object.getOwnPropertyDescriptor(channel, "onmessage").configurable, true);
     });
 
     test(`${name} frozen and sealed channels work for the handler set before the call`, async () => {

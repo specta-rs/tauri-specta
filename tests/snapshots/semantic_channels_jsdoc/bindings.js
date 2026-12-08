@@ -127,20 +127,10 @@ export const tauriEvents = {
  * @returns {Channel<T>}
  */
 function __TAURI_MAP_CHANNEL(channel, transform) {
-    const handler = channel.onmessage;
-    if (!Object.isExtensible(channel)) {
-        // A frozen or sealed channel can't take the accessor below. Tauri's `onmessage`
-        // setter still works on it (it writes a private field), so wrap the current handler.
-        channel.onmessage = (value) => handler.call(channel, transform(value));
-        return channel;
-    }
-    const state = { handler, transform };
-    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (/** @type {(value: T) => void} */ handler) => { state.handler = handler; },
-    });
+    let handler = channel.onmessage;
+    channel.onmessage = (value) => handler.call(channel, transform(value));
+    // Expose the caller's handler. A frozen or sealed channel refuses this and keeps the wrapper.
+    Reflect.defineProperty(channel, "onmessage", { configurable: true, get: () => handler, set: (h) => { handler = h; } });
     return channel;
 }
 

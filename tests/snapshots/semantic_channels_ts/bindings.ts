@@ -59,20 +59,10 @@ export type SemanticUrl = URL;
 
 /* Tauri Specta runtime */
 function __TAURI_MAP_CHANNEL<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
-    const handler = channel.onmessage;
-    if (!Object.isExtensible(channel)) {
-        // A frozen or sealed channel can't take the accessor below. Tauri's `onmessage`
-        // setter still works on it (it writes a private field), so wrap the current handler.
-        channel.onmessage = (value: any) => handler.call(channel, transform(value));
-        return channel;
-    }
-    const state = { handler, transform };
-    channel.onmessage = (value: any) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (handler: (value: T) => void) => { state.handler = handler; },
-    });
+    let handler = channel.onmessage;
+    channel.onmessage = (value: any) => handler.call(channel, transform(value));
+    // Expose the caller's handler. A frozen or sealed channel refuses this and keeps the wrapper.
+    Reflect.defineProperty(channel, "onmessage", { configurable: true, get: () => handler, set: (h) => { handler = h; } });
     return channel;
 }
 

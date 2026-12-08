@@ -275,7 +275,7 @@ fn semantic_channel_payload_is_deserialized_by_the_channel() {
     // The channel the caller passes is the one Rust addresses, so the deserializer is
     // registered on it rather than on a replacement channel.
     assert!(
-        bindings.contains("Object.defineProperty(channel"),
+        bindings.contains("Reflect.defineProperty(channel"),
         "{bindings}"
     );
     assert!(!bindings.contains("new Channel("), "{bindings}");
@@ -288,6 +288,6 @@ fn semantic_channel_payload_is_deserialized_by_the_channel() {
     )
     .expect("semantic channel payload exports for JSDoc");
     assert!(jsdoc.contains(expected), "{jsdoc}");
-    assert!(jsdoc.contains("Object.defineProperty(channel"), "{jsdoc}");
+    assert!(jsdoc.contains("Reflect.defineProperty(channel"), "{jsdoc}");
     assert!(!jsdoc.contains("new Channel("), "{jsdoc}");
 }
