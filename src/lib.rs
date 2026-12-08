@@ -425,6 +425,11 @@
 //! Event names and payloads mirror Tauri 2.12, and an event Tauri adds later won't
 //! appear until Tauri Specta is updated.
 //!
+//! The `tauri://` namespace belongs to Tauri, so export and
+//! [`Builder::mount_events`] reject a user event whose resolved name lands in it. A
+//! listener would otherwise receive Tauri's payload for that name and fail to
+//! deserialize it as the user type.
+//!
 //! ## Testing
 //!
 //! [`Builder::mocks`] exports a typed mock helper alongside your bindings, so a frontend
@@ -589,8 +594,6 @@ mod name;
 
 pub use builder::{Builder, BuilderConfiguration, ErrorHandlingMode, MountEventsError};
 pub use casing::Casing;
-#[doc(hidden)]
-pub use commands::CollectedCommands;
 pub use commands::{Command, CommandArg, Commands};
 pub use event::{Event, Events, TypedEvent};
 pub use lang::LanguageExt;
@@ -621,7 +624,7 @@ pub mod internal {
     //! Nothing in this module has to conform to semver so it should not be used outside of this crate.
     //! It has to be public so the macro's can access it.
 
-    use std::{any::TypeId, borrow::Cow, sync::Arc};
+    use std::{any::TypeId, sync::Arc};
 
     use specta::{Types, datatype::DataType};
     use tauri::{Runtime, ipc::Invoke};
@@ -630,67 +633,68 @@ pub mod internal {
 
     pub use specta::Type;
 
+    pub use crate::commands::{CommandSignature, CommandTypeCollector, InvokeHandler};
+
     /// Called by `collect_commands!` to construct `Commands`.
     pub fn command<R: Runtime, F, T>(f: F, types: T) -> Commands<R>
     where
         F: Fn(Invoke<R>) -> bool + Send + Sync + 'static,
-        T: Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static,
+        T: Fn(&mut Types) -> Vec<Command> + Send + Sync + 'static,
     {
-        Commands(Arc::new(f), Arc::new(types))
+        Commands::new(Arc::new(f), Arc::new(types))
     }
 
-    /// Called by `collect_commands!` once per command. Returns the command's binding
-    /// metadata, including the Rust identifier used for its frontend accessor.
-    pub fn infer_command<F, M>(
-        f: F,
-        metadata: tauri::ipc::CommandMetadata,
-        accessor: &'static str,
-        types: &mut Types,
-    ) -> Command
-    where
-        F: crate::commands::CommandSignature<M>,
-        F::Args: crate::commands::CommandArguments<F::ArgMarkers>,
-        F::Result: crate::commands::CommandResult<F::ResultMarker>,
-    {
-        f.into_command(metadata, Cow::Borrowed(accessor), types)
+    /// The invoke handler and type collector behind a command collection.
+    ///
+    /// Used by crates that recombine collections, such as `tauri-specta-query`.
+    pub fn into_parts<R: Runtime>(
+        commands: Commands<R>,
+    ) -> (Arc<InvokeHandler<R>>, Arc<CommandTypeCollector>) {
+        commands.into_parts()
+    }
+
+    /// Run a collection's type collector against `types`.
+    pub fn collect<R: Runtime>(commands: &Commands<R>, types: &mut Types) -> Vec<Command> {
+        commands.collect(types)
     }
 
     /// called by `collect_events` to register events to an `Events`
-    #[allow(clippy::panic)]
     pub fn register_event<E: Event>(events: &mut Events) {
-        let build: fn(&mut Types) -> (TypeId, specta::datatype::Reference) = |types| {
-            (
-                TypeId::of::<E>(),
-                match E::definition(types) {
-                    DataType::Reference(r) => r,
-                    _ => panic!("Can't register event {} with non-reference type", E::NAME),
-                },
-            )
-        };
-        let registration = crate::event::EventRegistration {
-            type_name: std::any::type_name::<E>(),
-            build,
-        };
+        register_event_with(
+            events,
+            E::NAME,
+            std::any::type_name::<E>(),
+            TypeId::of::<E>(),
+            build_event::<E>,
+        );
+    }
 
-        // Keep the first type and record the conflict. The panic here used to abort
-        // builder construction; mount and export report it instead.
-        match events.events.get(E::NAME) {
-            Some(first) => {
-                if !events
-                    .duplicates
-                    .iter()
-                    .any(|duplicate| duplicate.name == E::NAME)
-                {
-                    events.duplicates.push(crate::event::DuplicateEvent {
-                        name: E::NAME,
-                        first: first.type_name,
-                        duplicate: registration.type_name,
-                    });
-                }
-            }
-            None => {
-                events.events.insert(E::NAME, registration);
-            }
-        }
+    /// Builds an event's type metadata when the bindings are exported.
+    #[allow(clippy::panic)]
+    fn build_event<E: Event>(types: &mut Types) -> specta::datatype::Reference {
+        let definition = E::definition(types);
+        let DataType::Reference(reference) = definition else {
+            panic!("Can't register event {} with non-reference type", E::NAME);
+        };
+        reference
+    }
+
+    /// The part of `register_event` that does not name the event type, so it is
+    /// compiled once instead of once per event.
+    fn register_event_with(
+        events: &mut Events,
+        name: &'static str,
+        type_name: &'static str,
+        type_id: TypeId,
+        build: fn(&mut Types) -> specta::datatype::Reference,
+    ) {
+        events.insert(
+            name,
+            crate::event::EventRegistration {
+                type_name,
+                type_id,
+                build,
+            },
+        );
     }
 }

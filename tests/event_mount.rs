@@ -37,6 +37,11 @@ struct Shared(u32);
 #[derive(Clone, Serialize, Type, Event)]
 struct Extra(u32);
 
+/// Tauri serializes the payload itself, so emitting must not require the event to be
+/// `Clone`.
+#[derive(Serialize, Type, Event)]
+struct NotClone(u32);
+
 fn count_deliveries(app: &App<MockRuntime>, name: &'static str) -> Arc<AtomicUsize> {
     let count = Arc::new(AtomicUsize::new(0));
     let listener_count = count.clone();
@@ -44,6 +49,22 @@ fn count_deliveries(app: &App<MockRuntime>, name: &'static str) -> Arc<AtomicUsi
         listener_count.fetch_add(1, Ordering::Relaxed);
     });
     count
+}
+
+#[test]
+fn emitting_does_not_require_clone() {
+    let app = tauri::test::mock_app();
+    let delivered = count_deliveries(&app, "not-clone");
+    Builder::new()
+        .events(collect_events![NotClone])
+        .mount_events(&app)
+        .expect("the event mounts");
+
+    NotClone(1).emit(&app).unwrap();
+    NotClone(2).emit_to(&app, tauri::EventTarget::Any).unwrap();
+    NotClone(3).emit_filter(&app, |_| true).unwrap();
+
+    assert_eq!(delivered.load(Ordering::Relaxed), 3);
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
@@ -180,6 +201,21 @@ fn the_same_name_may_be_used_in_a_different_namespace() {
     assert_eq!(delivered.load(Ordering::Relaxed), 1);
 }
 
+#[test]
+fn collecting_the_same_type_twice_is_harmless() {
+    // Concatenating event lists can repeat an entry. One Rust type cannot conflict with
+    // itself, so this must register once and mount instead of reporting a duplicate.
+    let app = tauri::test::mock_app();
+    let builder = Builder::new().events(collect_events![Shared, Shared]);
+    builder
+        .mount_events(&app)
+        .expect("a repeated entry is the same registration");
+
+    let delivered = count_deliveries(&app, "shared");
+    Shared(1).emit(&app).unwrap();
+    assert_eq!(delivered.load(Ordering::Relaxed), 1);
+}
+
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "duplicate-name")]
 struct DuplicateA(u32);
@@ -272,6 +308,68 @@ fn rejects_an_event_name_tauri_cannot_use() {
         .expect("a valid builder still mounts");
     Shared(1).emit(&app).unwrap();
     assert_eq!(delivered.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn export_rejects_a_plugin_name_tauri_cannot_route_without_events() {
+    // The plugin name only namespaces commands here; with no events to resolve there is
+    // nothing else to notice that Tauri splits the invoke string at the first '|'.
+    let builder = Builder::<MockRuntime>::new().plugin_name("a|b");
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("a plugin name containing '|' cannot namespace a command");
+    let message = error.to_string();
+    assert!(message.contains("'a|b'"), "{message}");
+    assert!(message.contains("plugin:"), "{message}");
+}
+
+#[test]
+fn mount_rejects_a_plugin_name_tauri_cannot_route_without_events() {
+    let app = tauri::test::mock_app();
+    let invalid = Builder::new().plugin_name("a|b");
+
+    let error = invalid
+        .mount_events(&app)
+        .expect_err("a plugin name containing '|' cannot namespace a command");
+    assert!(error.to_string().contains("'a|b'"), "{error}");
+}
+
+#[test]
+fn export_rejects_an_empty_plugin_name() {
+    let builder = Builder::<MockRuntime>::new().plugin_name("");
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("an empty plugin name leaves no plugin to route to");
+    assert!(error.to_string().contains("empty"), "{error}");
+}
+
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "tauri://resize")]
+struct ReservedName(u32);
+
+#[test]
+fn rejects_a_user_event_in_tauris_reserved_namespace() {
+    let app = tauri::test::mock_app();
+    let reserved = Builder::new().events(collect_events![ReservedName]);
+
+    let error = reserved
+        .mount_events(&app)
+        .expect_err("a user event must not shadow Tauri's built-in tauri:// events");
+    let message = error.to_string();
+    assert!(message.contains("'tauri://resize'"), "{message}");
+    assert!(message.contains("reserved"), "{message}");
+}
+
+#[test]
+fn export_rejects_a_user_event_in_tauris_reserved_namespace() {
+    let builder = Builder::<MockRuntime>::new().events(collect_events![ReservedName]);
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("Tauri's built-in events already own the tauri:// namespace");
+    assert!(error.to_string().contains("'tauri://resize'"), "{error}");
 }
 
 #[test]

@@ -11,7 +11,7 @@
 // unrelated pre-existing `checkJs` diagnostics (see `tsconfig.jsdoc.json`). Every JSDoc
 // export carries the same `tauriEvents`, with or without user events.
 
-import { tauriEvents } from "../snapshots/events_only_jsdoc/bindings.js";
+import { events, tauriEvents } from "../snapshots/events_only_jsdoc/bindings.js";
 
 const aNumber = (/** @type {number} */ value) => value;
 
@@ -51,10 +51,13 @@ export function payloads() {
 		void payload;
 	});
 
-	// The JSDoc runtime has no equivalent of `EventEmit`'s null special case, so a unit
-	// payload is passed explicitly instead of omitted. It is still typed, which is what
-	// the rejections below show.
+	// A unit payload accepts both the explicit `null` and no argument, like `EventEmit`
+	// in the TypeScript runtime. User events use the same `makeEvent` typing.
 	tauriEvents.windowDestroyed.emit(null);
+	tauriEvents.windowDestroyed.emit();
+	tauriEvents.windowDestroyed.emitTo("main");
+	events.emptyEvent.emit();
+	events.emptyEvent.emitTo("main");
 }
 
 export function rejections() {
@@ -70,6 +73,9 @@ export function rejections() {
 	// @ts-expect-error nor an `emitTo` payload.
 	tauriEvents.windowDestroyed.emitTo("main", {});
 
-	// @ts-expect-error a null-payload event still needs its `null` argument in JSDoc.
-	tauriEvents.windowDestroyed.emit();
+	// @ts-expect-error a payload event still needs its payload.
+	tauriEvents.windowResized.emit();
+
+	// @ts-expect-error nor can `emitTo` omit it.
+	tauriEvents.windowResized.emitTo("main");
 }

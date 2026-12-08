@@ -1,9 +1,19 @@
-use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt, io,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
     event::{DuplicateEvent, EventRegistryMeta},
-    name::{is_valid_tauri_event_name, resolve_tauri_event_name},
+    name::{
+        invalid_plugin_name, is_reserved_tauri_event_name, is_valid_tauri_event_name,
+        resolve_tauri_event_name,
+    },
 };
 use serde::Serialize;
 use specta::{Type, Types, datatype::Reference};
@@ -117,6 +127,11 @@ pub struct Builder<R: Runtime> {
     commands: Commands<R>,
     cfg: BuilderConfiguration,
     type_registrations: Vec<TypeRegistration>,
+    /// Set once `invoke_handler` has captured the current command handler.
+    ///
+    /// Registering commands after that would leave the captured handler stale, so the
+    /// debug assertion in [`Builder::commands`] rejects it.
+    handler_taken: AtomicBool,
 }
 
 impl<R: Runtime> fmt::Debug for Builder<R> {
@@ -141,7 +156,7 @@ impl TypeRegistration {
     fn apply<R: Runtime>(&self, commands: &Commands<R>, cfg: &mut BuilderConfiguration) {
         match self {
             Self::Commands => {
-                cfg.commands = (commands.1)(&mut cfg.types).commands;
+                cfg.commands = commands.collect(&mut cfg.types);
                 if let Some(name) = crate::commands::duplicate_command_name(&cfg.commands) {
                     panic!(
                         "Command '{name}' is registered multiple times. Remove the duplicate registration."
@@ -149,11 +164,14 @@ impl TypeRegistration {
                 }
             }
             Self::Events(events) => {
-                cfg.events = events
-                    .events
-                    .iter()
-                    .map(|(name, registration)| (*name, (registration.build)(&mut cfg.types)))
-                    .collect();
+                cfg.events.clear();
+                cfg.events
+                    .extend(events.events.iter().map(|(name, registration)| {
+                        (
+                            *name,
+                            (registration.type_id, (registration.build)(&mut cfg.types)),
+                        )
+                    }));
                 cfg.duplicate_events.clone_from(&events.duplicates);
             }
             Self::ExplicitType(register) => register(&mut cfg.types),
@@ -183,7 +201,8 @@ pub struct BuilderConfiguration {
     /// Constants whose value could not be serialized, as `(key, error)`.
     ///
     /// `Builder::constant` cannot fail without breaking its builder signature, so a
-    /// serialization failure is deferred and reported when the bindings are exported.
+    /// serialization failure is deferred and reported when the bindings are exported. A
+    /// key appears at most once: setting it again replaces the entry.
     pub(crate) constant_errors: Vec<(Cow<'static, str>, String)>,
     /// Implementation source used for typed frontend error helpers.
     pub typed_error_impl: Cow<'static, str>,
@@ -243,6 +262,7 @@ impl<R: Runtime> Default for Builder<R> {
             commands: Default::default(),
             cfg: Default::default(),
             type_registrations: Vec::new(),
+            handler_taken: AtomicBool::new(false),
         }
     }
 }
@@ -253,6 +273,8 @@ impl<R: Runtime> Clone for Builder<R> {
             commands: self.commands.clone(),
             cfg: self.cfg.clone(),
             type_registrations: self.type_registrations.clone(),
+            // The clone has not handed its handler to Tauri yet.
+            handler_taken: AtomicBool::new(false),
         }
     }
 }
@@ -264,6 +286,20 @@ impl<R: Runtime> Clone for Builder<R> {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MountEventsError {
+    /// The builder's plugin name cannot namespace its commands or events.
+    ///
+    /// A plugin command is addressed as `plugin:<name>|<command>`, and Tauri splits the
+    /// name at the first `|`. An invalid name makes every command this builder exports
+    /// impossible to invoke, whether or not the builder also collects events.
+    #[error(
+        "Plugin name '{plugin}' is not valid because {reason}. Commands generated with it could never be invoked."
+    )]
+    InvalidPluginName {
+        /// The configured plugin name.
+        plugin: &'static str,
+        /// Why Tauri cannot route with it.
+        reason: &'static str,
+    },
     /// An event resolves to a name Tauri does not accept.
     ///
     /// Tauri only checks this when the event is first used, where `emit` returns an error
@@ -272,6 +308,20 @@ pub enum MountEventsError {
         "Event '{event}' would mount as '{resolved}', which is not a valid Tauri event name. Tauri only accepts alphanumeric characters, '-', '/', ':' and '_', so change the event's `#[tauri_specta(event_name = ...)]` or the plugin name."
     )]
     InvalidEventName {
+        /// The event's own name, before the plugin namespace.
+        event: &'static str,
+        /// The name the event would be mounted under.
+        resolved: String,
+    },
+    /// An event resolves into Tauri's reserved `tauri://` namespace.
+    ///
+    /// Tauri emits its own lifecycle and drag-and-drop events there with payloads of its
+    /// own. A listener for the user event would receive one of those payloads instead, and
+    /// the typed event's deserialization panics.
+    #[error(
+        "Event '{event}' would mount as '{resolved}', which is in Tauri's reserved 'tauri://' namespace. Tauri emits its own events there, so a listener would receive another payload and fail to deserialize it. Change the event's `#[tauri_specta(event_name = ...)]`."
+    )]
+    ReservedEventName {
         /// The event's own name, before the plugin namespace.
         event: &'static str,
         /// The name the event would be mounted under.
@@ -340,9 +390,23 @@ impl<R: Runtime> Builder<R> {
         self
     }
 
-    /// Set the name of the current plugin name.
+    /// Set the name of the current plugin.
     ///
     /// This is used to ensure the generated bindings correctly reference the plugin.
+    ///
+    /// Tauri addresses a plugin command as `plugin:<name>|<command>` and an event as
+    /// `plugin:<name>:<event>`. A name that is empty, or that contains the `|` Tauri
+    /// splits the command form on, can never route. [`Builder::export`] and
+    /// [`Builder::mount_events`] reject such a name whether or not the builder collects
+    /// events.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use tauri_specta::Builder;
+    ///
+    /// let builder = Builder::<tauri::Wry>::new().plugin_name("sample");
+    /// ```
     pub fn plugin_name(mut self, plugin_name: &'static str) -> Self {
         self.cfg.plugin_name = Some(plugin_name);
         self
@@ -351,7 +415,8 @@ impl<R: Runtime> Builder<R> {
     /// Register commands with the builder.
     ///
     /// This replaces any previously registered commands, including types collected
-    /// only for those commands.
+    /// only for those commands. Call it before [`Builder::invoke_handler`], which
+    /// captures the handler at the point it is called.
     ///
     /// # Panics
     ///
@@ -359,6 +424,9 @@ impl<R: Runtime> Builder<R> {
     /// name, so a duplicate would silently keep only the last registration. This is checked
     /// here rather than at export so it also fires in release builds, which usually don't
     /// export bindings.
+    ///
+    /// In debug builds it also panics when [`Builder::invoke_handler`] has already captured
+    /// the command handler.
     ///
     /// # Example
     ///
@@ -373,6 +441,10 @@ impl<R: Runtime> Builder<R> {
     /// let mut builder = Builder::<tauri::Wry>::new().commands(collect_commands![hello_world]);
     /// ```
     pub fn commands(mut self, commands: Commands<R>) -> Self {
+        debug_assert!(
+            !self.handler_taken.load(Ordering::Relaxed),
+            "Builder::commands was called after Builder::invoke_handler. The handler captured earlier would not include these commands; register commands before calling invoke_handler."
+        );
         self.commands = commands;
         self.register(TypeRegistration::Commands)
     }
@@ -449,7 +521,9 @@ impl<R: Runtime> Builder<R> {
     /// TypeScript type import, a namespace alias, ...). Keys are never renamed or quoted.
     ///
     /// A value that cannot be serialized to JSON is reported by export as well; the
-    /// builder call itself cannot fail.
+    /// builder call itself cannot fail. Setting the same key again replaces the value and
+    /// any earlier failure for that key, so export only reports a failure that still
+    /// applies.
     ///
     /// # Example
     ///
@@ -460,6 +534,13 @@ impl<R: Runtime> Builder<R> {
     /// ```
     pub fn constant<T: Serialize>(mut self, k: impl Into<Cow<'static, str>>, v: T) -> Self {
         let key = k.into();
+
+        // A later set of a key replaces whatever the earlier one recorded, so export only
+        // ever sees the failure of the value that is actually in the builder.
+        self.cfg
+            .constant_errors
+            .retain(|(existing, _)| *existing != key);
+
         match serde_json::to_value(v) {
             Ok(value) => {
                 self.cfg.constants.insert(key, value);
@@ -602,24 +683,41 @@ impl<R: Runtime> Builder<R> {
     }
 
     /// The Tauri invoke handler to trigger commands registered with the builder.
+    ///
+    /// The returned closure captures the commands registered at the moment it is called,
+    /// so call it after [`Builder::commands`]. Registering commands afterwards would
+    /// leave the returned handler without them; debug builds panic instead of silently
+    /// dropping those commands.
     pub fn invoke_handler(&self) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-        let commands = self.commands.0.clone();
+        self.handler_taken.store(true, Ordering::Relaxed);
+        let commands = self.commands.handler().clone();
         move |invoke| commands(invoke)
+    }
+
+    /// The plugin name and why Tauri cannot route with it, if it cannot.
+    fn first_invalid_plugin_name(&self) -> Option<(&'static str, &'static str)> {
+        self.cfg
+            .plugin_name
+            .and_then(|plugin| invalid_plugin_name(plugin).map(|reason| (plugin, reason)))
+    }
+
+    /// The first event that resolves into Tauri's reserved `tauri://` namespace.
+    fn first_reserved_event_name(&self) -> Option<(&'static str, String)> {
+        let plugin_name = self.cfg.plugin_name;
+        self.cfg.events.keys().find_map(|&event| {
+            let resolved = resolve_tauri_event_name(plugin_name, event);
+            is_reserved_tauri_event_name(&resolved).then(|| (event, resolved.into_owned()))
+        })
     }
 
     /// The first event whose resolved Tauri name is not one Tauri accepts.
     fn first_invalid_event_name(&self) -> Option<(&'static str, String)> {
         let plugin_name = self.cfg.plugin_name;
-        self.cfg
-            .events
-            .keys()
-            .find(|name| !is_valid_tauri_event_name(&resolve_tauri_event_name(plugin_name, name)))
-            .map(|&event| {
-                (
-                    event,
-                    resolve_tauri_event_name(plugin_name, event).into_owned(),
-                )
-            })
+        self.cfg.events.keys().find_map(|&event| {
+            // A plugin namespace makes resolving allocate, so resolve each name once.
+            let resolved = resolve_tauri_event_name(plugin_name, event);
+            (!is_valid_tauri_event_name(&resolved)).then(|| (event, resolved.into_owned()))
+        })
     }
 
     /// Mount all of the events in the builder onto a Tauri app.
@@ -644,10 +742,14 @@ impl<R: Runtime> Builder<R> {
     ///
     /// Returns an error, without registering any event from this builder, when:
     ///
+    /// - the builder's plugin name is empty or contains `|`, so Tauri could not route the
+    ///   commands it namespaces;
     /// - an event name is registered more than once in one collection, where only one of
     ///   the types could ever be reached;
     /// - an event's resolved name is not one Tauri accepts (alphanumeric characters, `-`,
     ///   `/`, `:` and `_`), which otherwise fails later at `emit` or `listen`;
+    /// - an event resolves into Tauri's reserved `tauri://` namespace, where a listener
+    ///   would receive one of Tauri's own payloads and fail to deserialize it;
     /// - an event type is already mounted under a different namespace on this app, which
     ///   would make its Rust and generated accessors disagree about the Tauri name.
     ///
@@ -670,6 +772,10 @@ impl<R: Runtime> Builder<R> {
     ///     .expect("error while running tauri application");
     /// ```
     pub fn mount_events(&self, handle: &impl Manager<R>) -> Result<(), MountEventsError> {
+        if let Some((plugin, reason)) = self.first_invalid_plugin_name() {
+            return Err(MountEventsError::InvalidPluginName { plugin, reason });
+        }
+
         if let Some(duplicate) = self.cfg.duplicate_events.first() {
             return Err(MountEventsError::DuplicateEventName {
                 event: duplicate.name,
@@ -683,6 +789,10 @@ impl<R: Runtime> Builder<R> {
         // config cannot leave a half-mounted registry behind.
         if let Some((event, resolved)) = self.first_invalid_event_name() {
             return Err(MountEventsError::InvalidEventName { event, resolved });
+        }
+
+        if let Some((event, resolved)) = self.first_reserved_event_name() {
+            return Err(MountEventsError::ReservedEventName { event, resolved });
         }
 
         let plugin_name = self.cfg.plugin_name;
@@ -723,8 +833,9 @@ impl<R: Runtime> Builder<R> {
     ///
     /// Returns an error from `language` when it cannot write the bindings. The export also
     /// fails before `language.export` runs when the builder recorded something the bindings
-    /// cannot describe: a duplicate event name, an event name Tauri cannot use, or a
-    /// constant whose value could not be serialized.
+    /// cannot describe: an invalid plugin name, a duplicate event name, an event name
+    /// Tauri cannot use, an event in Tauri's reserved `tauri://` namespace, or a constant
+    /// whose value could not be serialized.
     ///
     /// # Example
     /// ```rust,no_run
@@ -745,6 +856,16 @@ impl<R: Runtime> Builder<R> {
         language: L,
         path: impl AsRef<Path>,
     ) -> Result<(), L::Error> {
+        if let Some((plugin, reason)) = self.first_invalid_plugin_name() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "plugin name '{plugin}' is not valid because {reason}. Commands generated with it could never be invoked."
+                ),
+            )
+            .into());
+        }
+
         if let Some(duplicate) = self.cfg.duplicate_events.first() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -761,6 +882,16 @@ impl<R: Runtime> Builder<R> {
                 io::ErrorKind::InvalidInput,
                 format!(
                     "event '{event}' would export as '{resolved}', which is not a valid Tauri event name. Tauri only accepts alphanumeric characters, '-', '/', ':' and '_', so change the event's `#[tauri_specta(event_name = ...)]` or the plugin name."
+                ),
+            )
+            .into());
+        }
+
+        if let Some((event, resolved)) = self.first_reserved_event_name() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "event '{event}' would export as '{resolved}', which is in Tauri's reserved 'tauri://' namespace. Tauri emits its own events there, so a listener would receive another payload. Change the event's `#[tauri_specta(event_name = ...)]`."
                 ),
             )
             .into());

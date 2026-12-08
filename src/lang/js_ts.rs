@@ -623,18 +623,25 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = rendered_types.render(
-                        dt_err,
-                        if err_semantic_type {
-                            Phase::Deserialize
-                        } else {
-                            Phase::Serialize
-                        },
-                        Phase::Deserialize,
-                        &exporter,
-                        cfg,
-                        semantic_types_runtime_types,
-                    )?;
+                    // ResultUnknown types the error as `unknown`, so rendering the
+                    // declared error here would require a type the bindings never use
+                    // (and could fail for one they cannot render).
+                    let err = if cfg.error_handling == ErrorHandlingMode::ResultUnknown {
+                        "unknown".to_string()
+                    } else {
+                        rendered_types.render(
+                            dt_err,
+                            if err_semantic_type {
+                                Phase::Deserialize
+                            } else {
+                                Phase::Serialize
+                            },
+                            Phase::Deserialize,
+                            &exporter,
+                            cfg,
+                            semantic_types_runtime_types,
+                        )?
+                    };
                     invoke_ts = if specialize_jsdoc {
                         format!("/** @type {{typeof typedError<{ok}, {err}>}} */ (typedError)")
                     } else {
@@ -777,18 +784,24 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = rendered_types.render(
-                        dt_err,
-                        if err_semantic_type {
-                            Phase::Deserialize
-                        } else {
-                            Phase::Serialize
-                        },
-                        Phase::Deserialize,
-                        &exporter,
-                        cfg,
-                        semantic_types_runtime_types,
-                    )?;
+                    // ResultUnknown types the error as `unknown`, so the declared error
+                    // is not rendered for the JSDoc return type either.
+                    let err = if cfg.error_handling == ErrorHandlingMode::ResultUnknown {
+                        "unknown".to_string()
+                    } else {
+                        rendered_types.render(
+                            dt_err,
+                            if err_semantic_type {
+                                Phase::Deserialize
+                            } else {
+                                Phase::Serialize
+                            },
+                            Phase::Deserialize,
+                            &exporter,
+                            cfg,
+                            semantic_types_runtime_types,
+                        )?
+                    };
 
                     result_type(cfg.error_handling, &ok, &err)
                 } else {
@@ -1067,7 +1080,7 @@ fn runtime(
         let shadows_global = |key: &str| {
             matches!(key, "Object" | "undefined")
                 || ((has_typed_error || enabled_mocks) && key == "Error")
-                || (needs_channel_mapping && key == "Symbol")
+                || (needs_channel_mapping && key == "Reflect")
                 || ((is_raw_request_used || cfg.semantic_types.is_some())
                     && matches!(key, "Array" | "Uint8Array"))
         };
@@ -1392,7 +1405,9 @@ fn write_object_literal_field(
                     .filter(|note| !note.is_empty())
                 {
                     out.push(' ');
-                    out.push_str(note);
+                    // The note is user text too, so a `*/` in it would end the comment
+                    // early and leave the rest of the note as invalid code.
+                    write_jsdoc_text(out, note);
                 }
                 out.push('\n');
             }
@@ -1422,6 +1437,13 @@ fn write_jsdoc_text(out: &mut String, text: &str) {
 /// form. Accessors and event names come from user input via `Casing`, so the quoting rules
 /// have to be the renderer's rather than `write_js_string_literal`'s JSON ones.
 fn write_object_literal_key(out: &mut String, key: &str) {
+    // `{ __proto__: value }` runs the legacy prototype setter instead of defining a
+    // property, and quoting the key does not help; only a computed key defines one.
+    if key == "__proto__" {
+        out.push_str("[\"__proto__\"]");
+        return;
+    }
+
     if is_js_identifier(key) {
         out.push_str(key);
         return;
@@ -1457,7 +1479,11 @@ fn write_object_literal_key(out: &mut String, key: &str) {
 /// produces keys like `hello-world`, which have to be quoted. This is the same rule
 /// `specta_typescript` applies to struct field names.
 fn js_object_key(accessor: &str) -> Cow<'_, str> {
-    if is_js_identifier(accessor) {
+    // `{ __proto__: value }` runs the legacy prototype setter instead of defining a
+    // property, and quoting the key does not help; only a computed key defines one.
+    if accessor == "__proto__" {
+        Cow::Borrowed("[\"__proto__\"]")
+    } else if is_js_identifier(accessor) {
         Cow::Borrowed(accessor)
     } else {
         let mut key = String::with_capacity(accessor.len() + 2);
@@ -2008,19 +2034,31 @@ impl Format for SpectaFormat {
             });
         }
 
+        // The phase pass rewrites an inline reference by selecting a phase wrapper out of
+        // its payload, and clones the payload to do it. A payload built only from
+        // primitives (the inlined `String`, `Vec<T>` and `HashMap<K, V>` definitions)
+        // cannot hold a wrapper, so the pass would return it unchanged. Skipping it for
+        // those keeps the clone and the comparison that follows off the hot path; the
+        // bigint remap below still applies.
         let dt = if self.disable_serde_phases {
             specta_serde::Format.map_type(types, dt)?
+        } else if is_inlined_serde_inert(dt) {
+            Cow::Borrowed(dt)
         } else {
             specta_serde::PhasesFormat.map_type(types, dt)?
         };
 
+        // `cast_bigint` rewrites a node in place, so the clone it needs is only paid
+        // for a datatype that actually contains a bigint. Without the check, every
+        // non-inert field would copy its whole subtree for a walk that changes
+        // nothing, which is most of the render's allocations.
         Ok(match self.bigint_rules {
-            Some(rules) => {
+            Some(rules) if contains_bigint(&dt, rules) => {
                 let mut dt = dt.into_owned();
                 cast_bigint(&mut dt, rules);
                 Cow::Owned(dt)
             }
-            None => dt,
+            _ => dt,
         })
     }
 }
@@ -2223,6 +2261,20 @@ fn is_serde_inert(dt: &DataType) -> bool {
         DataType::Struct(_) | DataType::Enum(_) | DataType::Generic(_) | DataType::Reference(_) => {
             false
         }
+    }
+}
+
+/// Whether `dt` is an inline reference whose payload serde cannot rewrite.
+///
+/// The phase pass exists for a payload that holds a phase wrapper, so an inline payload
+/// made only of primitives and containers of primitives has nothing for it to select.
+fn is_inlined_serde_inert(dt: &DataType) -> bool {
+    match dt {
+        DataType::Reference(Reference::Named(reference)) => match &reference.inner {
+            NamedReferenceType::Inline { dt, .. } => is_serde_inert(dt),
+            NamedReferenceType::Reference { .. } | NamedReferenceType::Recursive(_) => false,
+        },
+        _ => false,
     }
 }
 
@@ -2890,6 +2942,16 @@ fn render_reference_dt_for_phase(
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
 ) -> Result<String, Error> {
+    // A channel is not a value on the wire: everything it carries is serialized by Rust
+    // and read by the frontend, like an event's listen side. So its payload takes the
+    // serialize phase even on a command argument, whose own value is deserialized by
+    // Rust. Otherwise the payload is typed with its deserialize-only serde shape.
+    let (serde_phase, semantic_type_phase) = if standins.channel_payload(dt).is_some() {
+        (Phase::Serialize, Phase::Deserialize)
+    } else {
+        (serde_phase, semantic_type_phase)
+    };
+
     let dt = specta_serde::select_phase_datatype(dt, exporter.types, serde_phase);
     let dt = apply_semantic_type_for_phase(
         &dt,
@@ -2969,6 +3031,14 @@ fn render_reference_dt(
 
 const RESERVED_NDT_NAMES: &[&str] = &[
     "Channel",
+    // A type alias shadows the global of the same name for the whole module, and the
+    // runtime's types use `Promise` in both exporters.
+    "Promise",
+    // The renderer emits `Record<string, never>` for an empty struct and
+    // `Exclude<string, ...>` for an untagged enum's fallback, so a user type with either
+    // name shadows the utility type and the bindings stop compiling (TS2315).
+    "Record",
+    "Exclude",
     "__TAURI_EVENT",
     "__TAURI_INVOKE",
     "tauriEvents",
@@ -2993,9 +3063,15 @@ const RESERVED_NDT_NAMES_MOCKS_ONLY: &[&str] = &[
 /// must not fail over a name it never emits).
 const RESERVED_NDT_NAMES_TS_ONLY: &[&str] = &["EventEmit", "EventEmitTo"];
 
+/// Names only the JSDoc runtime's type annotations use. A TypeScript type alias does not
+/// shadow a bare generic from `@type {ReturnType<...>}`, and the TypeScript runtime never
+/// names `ReturnType`.
+const RESERVED_NDT_NAMES_JSDOC_ONLY: &[&str] = &["ReturnType"];
+
 fn is_reserved_ndt_name(name: &str, jsdoc: bool, mocks: bool) -> bool {
     RESERVED_NDT_NAMES.contains(&name)
         || (!jsdoc && RESERVED_NDT_NAMES_TS_ONLY.contains(&name))
+        || (jsdoc && RESERVED_NDT_NAMES_JSDOC_ONLY.contains(&name))
         || (mocks && RESERVED_NDT_NAMES_MOCKS_ONLY.contains(&name))
 }
 
@@ -3333,13 +3409,17 @@ function makeEvent(name, serialize, deserialize) {
         listen: (cb) => __TAURI_EVENT.listen(name, mapEvent(cb)),
         /** @param {__TAURI_EVENT.EventCallback<TListen>} cb */
         once: (cb) => __TAURI_EVENT.once(name, mapEvent(cb)),
-        /** @param {TEmit} payload */
-        emit: (payload) => __TAURI_EVENT.emit(name, mapPayload(payload)),
         /**
-         * @param {__TAURI_EVENT.EventTarget | string} to
-         * @param {TEmit} payload
+         * A unit payload takes no argument, matching `EventEmit`, while the optional
+         * payload keeps `emit(null)` calls working.
+         * @type {TEmit extends null ? (payload?: TEmit) => Promise<void> : (payload: TEmit) => Promise<void>}
          */
-        emitTo: (to, payload) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)),
+        emit: /** @type {any} */ ((/** @type {TEmit} */ payload) => __TAURI_EVENT.emit(name, mapPayload(payload))),
+        /**
+         * The same null special case applies to `emitTo`'s payload.
+         * @type {TEmit extends null ? (target: __TAURI_EVENT.EventTarget | string, payload?: TEmit) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: TEmit) => Promise<void>}
+         */
+        emitTo: /** @type {any} */ ((/** @type {__TAURI_EVENT.EventTarget | string} */ to, /** @type {TEmit} */ payload) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload))),
     };
 
     /** @param {import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window} target */
@@ -3348,13 +3428,17 @@ function makeEvent(name, serialize, deserialize) {
         listen: (cb) => target.listen(name, mapEvent(cb)),
         /** @param {__TAURI_EVENT.EventCallback<TListen>} cb */
         once: (cb) => target.once(name, mapEvent(cb)),
-        /** @param {TEmit} payload */
-        emit: (payload) => target.emit(name, mapPayload(payload)),
         /**
-         * @param {__TAURI_EVENT.EventTarget | string} to
-         * @param {TEmit} payload
+         * A unit payload takes no argument, matching `EventEmit`, while the optional
+         * payload keeps `emit(null)` calls working.
+         * @type {TEmit extends null ? (payload?: TEmit) => Promise<void> : (payload: TEmit) => Promise<void>}
          */
-        emitTo: (to, payload) => target.emitTo(to, name, mapPayload(payload)),
+        emit: /** @type {any} */ ((/** @type {TEmit} */ payload) => target.emit(name, mapPayload(payload))),
+        /**
+         * The same null special case applies to `emitTo`'s payload.
+         * @type {TEmit extends null ? (target: __TAURI_EVENT.EventTarget | string, payload?: TEmit) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: TEmit) => Promise<void>}
+         */
+        emitTo: /** @type {any} */ ((/** @type {__TAURI_EVENT.EventTarget | string} */ to, /** @type {TEmit} */ payload) => target.emitTo(to, name, mapPayload(payload))),
     });
 
     return Object.assign(fn, base);
@@ -3371,7 +3455,7 @@ mod tests {
     };
     use specta_typescript::{JSDoc, Layout, Typescript, define, semantic};
 
-    use super::write_js_string_literal;
+    use super::{js_object_key, write_js_string_literal, write_object_literal_field};
     use crate::{Builder, ErrorHandlingMode, collect_commands};
 
     #[tauri::command]
@@ -3429,6 +3513,23 @@ mod tests {
         #[derive(Serialize, Deserialize, Type)]
         #[allow(dead_code)]
         pub struct MockCommandsHandle {
+            value: String,
+        }
+    }
+
+    /// User types named after globals the generated runtime names in a type position.
+    mod global_names {
+        use super::*;
+
+        #[derive(Serialize, Deserialize, Type)]
+        #[allow(dead_code)]
+        pub struct Promise {
+            value: String,
+        }
+
+        #[derive(Serialize, Deserialize, Type)]
+        #[allow(dead_code)]
+        pub struct ReturnType {
             value: String,
         }
     }
@@ -3515,6 +3616,15 @@ mod tests {
     fn bigint_error() -> Result<String, u64> {
         Ok(String::new())
     }
+
+    #[tauri::command]
+    fn semantic_channel(channel: tauri::ipc::Channel<SemanticBytes>) {
+        let _ = channel;
+    }
+
+    #[deprecated(note = "use `other` */ instead")]
+    #[tauri::command]
+    fn deprecated_note_that_closes_the_comment() {}
 
     #[test]
     fn reserved_runtime_names_use_exported_type_names() {
@@ -3689,8 +3799,9 @@ mod tests {
             !ts.contains("instanceof Error"),
             "TypeScript runtime should not rethrow:\n{ts}"
         );
-        // The `Err` type argument is still passed even though it no longer types the error.
-        assert!(ts.contains("typedError<string | null, string>"));
+        // The error is typed `unknown`, so the declared `Err` type is not rendered as an
+        // unused type argument.
+        assert!(ts.contains("typedError<string | null, unknown>"));
 
         let js_path = output_dir.join("bindings.js");
         builder
@@ -3713,6 +3824,37 @@ mod tests {
             !js.contains("instanceof Error"),
             "JSDoc runtime should not rethrow:\n{js}"
         );
+
+        fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
+    }
+
+    #[test]
+    fn result_unknown_does_not_render_the_declared_error_type() {
+        // `u64` is forbidden by the default BigInt behavior, but ResultUnknown types the
+        // error as `unknown`, so the declared error never reaches the bindings.
+        let output_dir = std::env::temp_dir().join(format!(
+            "tauri-specta-result-unknown-unrenderable-error-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&output_dir).expect("failed to create test output directory");
+
+        for (name, export_ts) in [("bindings.ts", true), ("bindings.js", false)] {
+            let path = output_dir.join(name);
+            let builder = Builder::<tauri::Wry>::new()
+                .commands(collect_commands![bigint_error])
+                .error_handling(ErrorHandlingMode::ResultUnknown);
+            if export_ts {
+                builder
+                    .export(Typescript::default(), &path)
+                    .expect("ResultUnknown should not render the error type");
+                let ts = fs::read_to_string(&path).expect("failed to read TypeScript bindings");
+                assert!(ts.contains("typedError<string, unknown>"), "{ts}");
+            } else {
+                builder
+                    .export(JSDoc::default(), &path)
+                    .expect("ResultUnknown should not render the error type");
+            }
+        }
 
         fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
     }
@@ -3838,6 +3980,80 @@ mod tests {
             !ts.contains(r#""plugin:my-plugin|tauri://"#),
             "built-in event names must not be plugin-prefixed:\n{ts}"
         );
+
+        fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
+    }
+
+    #[test]
+    fn types_named_after_globals_the_runtime_uses_are_rejected() {
+        let dir = constant_test_dir("global-type-names");
+
+        // Both runtimes return `Promise`s, so a type alias of that name shadows the
+        // global and every return type in the file stops being generic.
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::Promise>()
+            .export(Typescript::default(), dir.join("promise.ts"))
+            .expect_err("a type named Promise shadows the runtime's return type");
+        assert!(
+            error.to_string().contains("User defined type 'Promise'"),
+            "{error}"
+        );
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::Promise>()
+            .export(JSDoc::default(), dir.join("promise.js"))
+            .expect_err("a type named Promise shadows the JSDoc return type");
+        assert!(
+            error.to_string().contains("User defined type 'Promise'"),
+            "{error}"
+        );
+
+        // `ReturnType` is only named by the JSDoc event annotations, so the TypeScript
+        // export can still declare a type with that name.
+        Builder::<tauri::Wry>::new()
+            .typ::<global_names::ReturnType>()
+            .export(Typescript::default(), dir.join("return-type.ts"))
+            .expect("the TypeScript runtime does not name ReturnType");
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::ReturnType>()
+            .export(JSDoc::default(), dir.join("return-type.js"))
+            .expect_err("a type named ReturnType shadows the JSDoc event annotation");
+        assert!(
+            error.to_string().contains("User defined type 'ReturnType'"),
+            "{error}"
+        );
+
+        fs::remove_dir_all(dir).expect("failed to remove test output directory");
+    }
+
+    #[allow(deprecated)]
+    #[test]
+    fn deprecation_notes_are_escaped_in_both_exports() {
+        let output_dir = std::env::temp_dir().join(format!(
+            "tauri-specta-deprecated-note-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&output_dir).expect("failed to create test output directory");
+
+        let builder = Builder::<tauri::Wry>::new()
+            .commands(collect_commands![deprecated_note_that_closes_the_comment]);
+
+        let ts_path = output_dir.join("bindings.ts");
+        builder
+            .clone()
+            .export(Typescript::default(), &ts_path)
+            .expect("failed to export TypeScript bindings");
+        let js_path = output_dir.join("bindings.js");
+        builder
+            .export(JSDoc::default(), &js_path)
+            .expect("failed to export JSDoc bindings");
+
+        for path in [ts_path, js_path] {
+            let bindings = fs::read_to_string(path).expect("failed to read bindings");
+            assert!(
+                bindings.contains("@deprecated use `other` *\\/ instead"),
+                "the note must not close the doc comment:\n{bindings}"
+            );
+        }
 
         fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
     }
@@ -4049,6 +4265,18 @@ mod tests {
     }
 
     #[test]
+    fn prototype_key_is_emitted_as_a_computed_object_key() {
+        // `{ __proto__: value }` sets the object's prototype instead of defining a
+        // property, and quoting the key does not help; only a computed key defines it.
+        assert_eq!(js_object_key("__proto__"), "[\"__proto__\"]");
+        assert_eq!(js_object_key("proto"), "proto");
+
+        let mut out = String::new();
+        write_object_literal_field(&mut out, "__proto__", "", None, "handler");
+        assert_eq!(out, "\t[\"__proto__\"]: handler");
+    }
+
+    #[test]
     fn constant_keys_must_be_identifiers_that_do_not_collide_with_the_runtime() {
         let output_dir = std::env::temp_dir().join(format!(
             "tauri-specta-constant-names-test-{}",
@@ -4241,12 +4469,12 @@ mod tests {
             assert!(error.to_string().contains(key), "{error}");
         }
 
-        // Symbol is only read by channel mapping, and Error only by typed errors and mocks,
-        // so both are legal for a configuration that emits neither.
+        // Reflect is only read by channel mapping, and Error only by typed errors and
+        // mocks, so both are legal for a configuration that emits neither.
         let plain_path = dir.join("plain.ts");
         Builder::<tauri::Wry>::new()
             .error_handling(ErrorHandlingMode::Throw)
-            .constant("Symbol", 1)
+            .constant("Reflect", 1)
             .constant("Error", 1)
             .export(Typescript::default(), &plain_path)
             .expect("a Throw export with no channels reads neither global");
@@ -4264,6 +4492,33 @@ mod tests {
                 .contains("would shadow the 'Error' global"),
             "{error}"
         );
+
+        // The channel helper reads the Reflect global whenever a payload needs a
+        // transform, so a constant of that name would break the generated calls.
+        let error = Builder::<tauri::Wry>::new()
+            .commands(collect_commands![semantic_channel])
+            .semantic_types(semantic_bytes())
+            .constant("Reflect", 1)
+            .export(Typescript::default(), dir.join("channel-reflect.ts"))
+            .expect_err("channel mapping reads the Reflect global");
+        assert!(
+            error
+                .to_string()
+                .contains("would shadow the 'Reflect' global"),
+            "{error}"
+        );
+
+        // Symbol was only read by an earlier channel helper, so it is free again.
+        let channel_path = dir.join("channel-symbol.ts");
+        Builder::<tauri::Wry>::new()
+            .commands(collect_commands![semantic_channel])
+            .semantic_types(semantic_bytes())
+            .constant("Symbol", 1)
+            .export(Typescript::default(), &channel_path)
+            .expect("the channel helper no longer reads Symbol");
+        let ts = fs::read_to_string(channel_path).expect("failed to read TypeScript bindings");
+        assert!(ts.contains("export const Symbol = 1 as const;"), "{ts}");
+        assert!(ts.contains("Reflect.defineProperty(channel"), "{ts}");
 
         fs::remove_dir_all(dir).expect("failed to remove test output directory");
     }
@@ -4360,9 +4615,6 @@ mod tests {
             noted.note = Some("use `other` instead".into());
             let mut blank_note = Deprecated::new();
             blank_note.note = Some("  \n ".into());
-            let mut closing_note = Deprecated::new();
-            closing_note.note = Some("see a /* b */".into());
-
             let cases: Vec<(&str, Vec<Spec>)> = vec![
                 ("no docs", vec![("plain", "", None, "(a: string) => a")]),
                 (
@@ -4397,10 +4649,6 @@ mod tests {
                 (
                     "deprecated over single-line docs",
                     vec![("greet", "A greeting.", Some(noted.clone()), "x")],
-                ),
-                (
-                    "deprecated note closing the comment",
-                    vec![("greet", "", Some(closing_note.clone()), "x")],
                 ),
                 (
                     "keys that are not identifiers",
@@ -4442,6 +4690,18 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// `specta_typescript` writes a deprecation note verbatim, so a note containing
+        /// `*/` ends the comment early and leaves the rest of the note as invalid code.
+        /// The command literal writer escapes it instead.
+        #[test]
+        fn a_deprecation_note_cannot_close_the_comment() {
+            let mut note = Deprecated::new();
+            note.note = Some("see a */ b".into());
+
+            let rendered = via_writer(&[("greet", "", Some(note), "x")]);
+            assert!(rendered.contains("@deprecated see a *\\/ b"), "{rendered}");
         }
     }
     /// The in-place bigint walk replaced `specta_util::Remapper`, so it has to reproduce

@@ -3421,7 +3421,6 @@ dependencies = [
 name = "tauri-specta-macros"
 version = "2.0.0-rc.29"
 dependencies = [
- "darling",
  "heck",
  "proc-macro2",
  "quote",

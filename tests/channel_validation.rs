@@ -13,7 +13,7 @@
 
 use std::fs;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::{JSDoc, Typescript, define, semantic};
 use tauri::test::MockRuntime;
@@ -44,6 +44,15 @@ struct Node {
 
 #[derive(Serialize, Type)]
 struct ChannelPayload {
+    value: u32,
+}
+
+/// A payload whose field names differ between the serialize and deserialize phases.
+/// Channel messages always cross from Rust to the frontend, so only the serialize shape
+/// can ever arrive.
+#[derive(Serialize, Deserialize, Type)]
+struct PhasePayload {
+    #[serde(rename(serialize = "serialized_value", deserialize = "deserialized_value"))]
     value: u32,
 }
 
@@ -96,6 +105,11 @@ fn payload_channel_arg(channel: tauri::ipc::Channel<ChannelPayload>) {
 
 #[tauri::command]
 fn semantic_channel_arg(channel: tauri::ipc::Channel<SemanticPayload>) {
+    let _ = channel;
+}
+
+#[tauri::command]
+fn phase_channel_arg(channel: tauri::ipc::Channel<PhasePayload>) {
     let _ = channel;
 }
 
@@ -246,6 +260,30 @@ fn top_level_channel_argument_with_struct_payload_exports() {
     .expect("a channel whose payload is a plain type is still a top-level argument");
 
     assert!(bindings.contains("Channel<ChannelPayload>"), "{bindings}");
+}
+
+#[test]
+fn channel_payloads_use_the_serialized_shape() {
+    let builder = Builder::<MockRuntime>::new().commands(collect_commands![phase_channel_arg]);
+
+    let bindings = export(&builder, "phase_channel").expect("channel payload exports");
+    assert!(
+        bindings.contains("Channel<PhasePayload_Serialize>"),
+        "{bindings}"
+    );
+    assert!(
+        !bindings.contains("Channel<PhasePayload_Deserialize>"),
+        "a channel message is serialized by Rust, so it cannot have the deserialize shape:\n{bindings}"
+    );
+
+    let jsdoc = export_with(
+        &builder,
+        JSDoc::default(),
+        "phase_channel_jsdoc",
+        "bindings.js",
+    )
+    .expect("channel payload exports for JSDoc");
+    assert!(jsdoc.contains("Channel<PhasePayload_Serialize>"), "{jsdoc}");
 }
 
 #[test]

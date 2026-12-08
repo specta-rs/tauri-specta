@@ -7,11 +7,12 @@ use heck::ToKebabCase;
 use proc_macro2::Span;
 use quote::{quote, quote_spanned};
 use syn::{
-    DeriveInput, Generics, Ident, LitStr, Path, PathArguments, Token, ext::IdentExt,
-    parse_macro_input, parse_quote, punctuated::Punctuated,
+    Attribute, Data, DeriveInput, Ident, LitStr, Path, PathArguments, Token,
+    ext::IdentExt,
+    parse::{Parse, ParseStream},
+    parse_macro_input, parse_quote,
+    punctuated::Punctuated,
 };
-
-use darling::FromDeriveInput;
 
 /// Collect commands and their types.
 ///
@@ -24,20 +25,35 @@ use darling::FromDeriveInput;
 ///
 /// A `#[deprecated]` command is referenced by value to infer its signature, which the
 /// `deprecated` lint reports at the call site. Add `#[allow(deprecated)]` where you call
-/// this macro if your crate denies that lint.
+/// this macro, or on the command entry, if your crate denies that lint.
+///
+/// Each entry accepts outer attributes, which are applied to both the Tauri handler and
+/// the metadata collection. That is how a command is compiled only on some platforms:
+///
+/// ```rust,ignore
+/// collect_commands![
+///     greet,
+///     #[cfg(desktop)]
+///     tray_menu,
+/// ]
+/// ```
 #[proc_macro]
 pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let commands = parse_macro_input!(input with Punctuated::<Path, Token![,]>::parse_terminated);
+    let commands =
+        parse_macro_input!(input with Punctuated::<CommandEntry, Token![,]>::parse_terminated);
 
     // Keep collector locals separate from unqualified command paths at the call site.
     let types = Ident::new("types", Span::mixed_site());
     let collected = Ident::new("collected", Span::mixed_site());
     let mut handlers = Vec::new();
     let mut inferences = Vec::new();
-    // The count is known here, so `CollectedCommands` can size its vector exactly.
+    // An upper bound: an attribute can disable an entry in both places, which leaves the
+    // vector short rather than growing it while the commands are pushed.
     let command_count = commands.len();
 
-    for command in &commands {
+    for entry in &commands {
+        let command = &entry.path;
+        let attrs = &entry.attrs;
         let stripped = strip_path_generics(command);
         let accessor = command
             .segments
@@ -45,13 +61,13 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             .map(|segment| segment.ident.unraw().to_string())
             .unwrap_or_default();
 
-        handlers.push(quote!(#stripped));
+        handlers.push(quote!(#(#attrs)* #stripped));
         let span = command
             .segments
             .last()
             .map_or_else(Span::call_site, |segment| segment.ident.span());
         let call = quote_spanned! {span=>
-            ::tauri_specta::internal::infer_command(
+            ::tauri_specta::internal::CommandSignature::into_command(
                 #command,
                 ::tauri::command_metadata!(#stripped),
                 #accessor,
@@ -59,7 +75,8 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             )
         };
         inferences.push(quote! {
-            #collected.commands.push(#call);
+            #(#attrs)*
+            #collected.push(#call);
         });
     }
 
@@ -68,14 +85,28 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             ::tauri::generate_handler![#(#handlers),*],
             |#[allow(unused_variables)] #types: &mut ::specta::Types| {
                 #[allow(unused_mut)]
-                let mut #collected =
-                    ::tauri_specta::CollectedCommands::with_capacity(#command_count);
+                let mut #collected = ::std::vec::Vec::with_capacity(#command_count);
                 #(#inferences)*
                 #collected
             },
         )
     }
     .into()
+}
+
+/// One command entry: optional outer attributes and the command's path.
+struct CommandEntry {
+    attrs: Vec<Attribute>,
+    path: Path,
+}
+
+impl Parse for CommandEntry {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Self {
+            attrs: input.call(Attribute::parse_outer)?,
+            path: input.parse()?,
+        })
+    }
 }
 
 /// Remove `::<...>` so the path can be passed to Tauri's handler and metadata macros,
@@ -96,31 +127,54 @@ fn is_valid_event_name_character(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '-' | '/' | ':' | '_')
 }
 
-#[derive(Debug, FromDeriveInput)]
-#[darling(attributes(tauri_specta), supports(struct_any, enum_any))]
-struct EventOpts {
-    ident: Ident,
-    generics: Generics,
+/// Read the optional `event_name` override from `#[tauri_specta(event_name = "...")]`.
+///
+/// Parsing the one option the derive has by hand keeps `darling` — and the extra crates
+/// and proc macro it compiles — out of every user's build.
+fn parse_event_name(attrs: &[Attribute]) -> syn::Result<Option<String>> {
+    let mut event_name = None;
 
-    #[darling(default)]
-    event_name: Option<String>,
+    for attr in attrs {
+        if !attr.path().is_ident("tauri_specta") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("event_name") {
+                let value: LitStr = meta.value()?.parse()?;
+                event_name = Some(value.value());
+                Ok(())
+            } else {
+                Err(meta.error("unknown `tauri_specta` option, expected `event_name`"))
+            }
+        })?;
+    }
+
+    Ok(event_name)
 }
 
 #[proc_macro_derive(Event, attributes(tauri_specta))]
 pub fn derive_type(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);
-    let opts = match EventOpts::from_derive_input(&ast) {
-        Ok(options) => options,
-        Err(e) => {
-            return e.write_errors().into();
-        }
+
+    if let Data::Union(union) = &ast.data {
+        return syn::Error::new(
+            union.union_token.span,
+            "`Event` can only be derived for a struct or an enum",
+        )
+        .to_compile_error()
+        .into();
+    }
+
+    let event_name = match parse_event_name(&ast.attrs) {
+        Ok(event_name) => event_name,
+        Err(error) => return error.to_compile_error().into(),
     };
 
     let crate_ref = quote!(tauri_specta);
-    let ident = &opts.ident;
-    let mut generics = opts.generics;
+    let ident = &ast.ident;
+    let mut generics = ast.generics.clone();
 
-    let name_str_value = match opts.event_name {
+    let name_str_value = match event_name {
         Some(name_from_attr) => name_from_attr,
         None => ident.unraw().to_string().to_kebab_case(),
     };

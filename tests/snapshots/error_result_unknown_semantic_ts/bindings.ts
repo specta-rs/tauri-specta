@@ -6,7 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	bigintResult: (options?: InvokeOptions) => typedError<bigint, bigint>(__TAURI_INVOKE("bigint_result", undefined, options)).then((v) => ((v.status === "ok" ? { ...v, data: BigInt(v.data) } : v) as typeof v)),
+	bigintResult: (options?: InvokeOptions) => typedError<bigint, unknown>(__TAURI_INVOKE("bigint_result", undefined, options)).then((v) => ((v.status === "ok" ? { ...v, data: BigInt(v.data) } : v) as typeof v)),
 };
 
 /** Built-in Tauri events */

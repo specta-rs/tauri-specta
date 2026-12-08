@@ -42,40 +42,60 @@ pub struct CommandArg {
     pub ty: DataType,
 }
 
-/// The command metadata produced by a [`CommandTypeCollector`].
+/// The invoke handler type Tauri's `Builder::invoke_handler` accepts.
 #[doc(hidden)]
-#[derive(Default)]
-pub struct CollectedCommands {
-    /// The registered commands, in registration order.
-    pub commands: Vec<Command>,
-}
-
-impl CollectedCommands {
-    /// Construct an empty collection with room for exactly `capacity` commands.
-    ///
-    /// `collect_commands!` knows the command count, so the vector is sized once
-    /// instead of growing by doubling while the commands are pushed.
-    #[doc(hidden)]
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            commands: Vec::with_capacity(capacity),
-        }
-    }
-}
+pub type InvokeHandler<R> = dyn Fn(Invoke<R>) -> bool + Send + Sync + 'static;
 
 /// Type-erased collector used by [`Commands`] to register command metadata.
+///
+/// A collection runs its collector once, against the [`Types`] registry it is exported
+/// with, and gets the registered commands back in registration order.
 #[doc(hidden)]
-pub type CommandTypeCollector = dyn Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static;
+pub type CommandTypeCollector = dyn Fn(&mut Types) -> Vec<Command> + Send + Sync + 'static;
 
 /// A wrapper around the output of the `collect_commands` macro.
 ///
-/// This acts to seal the implementation details of the macro.
+/// This acts to seal the implementation details of the macro. The fields are private so
+/// the macro, and crates that recombine collections, go through the hidden
+/// [`internal`](crate::internal) helpers instead.
+///
+/// ```compile_fail
+/// # use tauri::test::MockRuntime;
+/// use tauri_specta::Commands;
+///
+/// fn split<R: tauri::Runtime>(commands: Commands<R>) {
+///     let _ = commands.0;
+/// }
+/// ```
 pub struct Commands<R: Runtime>(
-    // TODO: Explain these being public
-    // Bounds copied from `tauri::Builder::invoke_handler`
-    pub Arc<dyn Fn(Invoke<R>) -> bool + Send + Sync + 'static>,
-    pub Arc<CommandTypeCollector>,
+    // Bounds copied from `tauri::Builder::invoke_handler`.
+    Arc<InvokeHandler<R>>,
+    Arc<CommandTypeCollector>,
 );
+
+impl<R: Runtime> Commands<R> {
+    pub(crate) fn new(
+        handler: Arc<InvokeHandler<R>>,
+        collector: Arc<CommandTypeCollector>,
+    ) -> Self {
+        Self(handler, collector)
+    }
+
+    /// Split the collection into its invoke handler and type collector.
+    pub(crate) fn into_parts(self) -> (Arc<InvokeHandler<R>>, Arc<CommandTypeCollector>) {
+        (self.0, self.1)
+    }
+
+    /// The invoke handler registered with Tauri.
+    pub(crate) fn handler(&self) -> &Arc<InvokeHandler<R>> {
+        &self.0
+    }
+
+    /// Run the type collector against `types`, returning the registered commands.
+    pub(crate) fn collect(&self, types: &mut Types) -> Vec<Command> {
+        (self.1)(types)
+    }
+}
 
 impl<R: Runtime> fmt::Debug for Commands<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -85,16 +105,16 @@ impl<R: Runtime> fmt::Debug for Commands<R> {
 
 impl<R: Runtime> Default for Commands<R> {
     fn default() -> Self {
-        Self(
+        Self::new(
             Arc::new(tauri::generate_handler![]),
-            Arc::new(|_: &mut Types| CollectedCommands::default()),
+            Arc::new(|_: &mut Types| Vec::new()),
         )
     }
 }
 
 impl<R: Runtime> Clone for Commands<R> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), self.1.clone())
+        Self::new(self.0.clone(), self.1.clone())
     }
 }
 
@@ -118,14 +138,14 @@ pub(crate) fn duplicate_command_name(commands: &[Command]) -> Option<&str> {
 ///
 /// Implemented for function references that Tauri's `#[tauri::command]` macro accepts,
 /// so commands only need `#[tauri::command]`. Every argument the frontend sends, and
-/// the result, must implement `specta::Type`, and a command may take at most ten
+/// the result, must implement `specta::Type`, and a command may take at most sixteen
 /// arguments. The marker parameter keeps the argument-count and result-kind
 /// implementations from overlapping.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "this function cannot be collected as a Tauri command",
     label = "not a supported command signature",
-    note = "commands may take at most ten arguments",
+    note = "commands may take at most sixteen arguments",
     note = "commands must be free functions whose argument and result types implement `specta::Type`"
 )]
 pub trait CommandSignature<TMarker> {
@@ -142,7 +162,7 @@ pub trait CommandSignature<TMarker> {
     fn into_command(
         self,
         metadata: tauri::ipc::CommandMetadata,
-        accessor: Cow<'static, str>,
+        accessor: &'static str,
         types: &mut Types,
     ) -> Command
     where
@@ -158,16 +178,12 @@ pub trait CommandSignature<TMarker> {
     note = "`State`, `AppHandle`, `Window`, `Webview`, `WebviewWindow`, `CommandScope` and `GlobalScope` are injected by Tauri and are not sent from the frontend"
 )]
 pub trait CommandArguments<TMarker> {
-    /// Resolve every argument in declaration order, pushing the ones the frontend sends.
+    /// Resolve every argument in declaration order, returning the ones the frontend sends.
     ///
     /// `names` holds Tauri's IPC key for each argument, injected ones included, so it is
     /// zipped positionally. Types are still resolved for every argument, in declaration
     /// order, so the collected `Types` stays identical to the command signature order.
-    fn push_arguments(
-        names: &'static [&'static str],
-        types: &mut Types,
-        args: &mut Vec<CommandArg>,
-    );
+    fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg>;
 }
 
 /// A single command argument.
@@ -270,37 +286,20 @@ impl<T: Type> CommandResult<SpectaResultMarker> for T {
 }
 
 /// Marker for an `async fn` result, whose value is the future's output.
+///
+/// A missing `specta::Type` on the awaited output surfaces as
+/// `impl Future<Output = T>: CommandResult<_>`, so the diagnostic on
+/// [`CommandResult`] is the one that has to explain the fix.
 #[doc(hidden)]
 pub enum FutureResultMarker {}
 
 impl<F> CommandResult<FutureResultMarker> for F
 where
     F: Future,
-    F::Output: AsyncCommandResult,
+    F::Output: Type,
 {
     fn to_datatype(types: &mut Types) -> Option<DataType> {
-        F::Output::to_datatype(types)
-    }
-}
-
-/// The awaited output of an `async fn` command.
-///
-/// This exists separately from [`CommandResult`] because the marker parameter picks
-/// between the synchronous and asynchronous shapes before the output is involved.
-///
-/// It has no `#[diagnostic::on_unimplemented]` on purpose. rustc reports the
-/// outermost failing obligation, so a missing `specta::Type` here always surfaces as
-/// `impl Future<Output = T>: CommandResult<_>` and never reaches this trait. The
-/// diagnostic on [`CommandResult`] is the one that has to explain the fix.
-#[doc(hidden)]
-pub trait AsyncCommandResult {
-    /// `None` for a top-level unit, which Tauri sends as `void`.
-    fn to_datatype(types: &mut Types) -> Option<DataType>;
-}
-
-impl<T: Type> AsyncCommandResult for T {
-    fn to_datatype(types: &mut Types) -> Option<DataType> {
-        top_level_unit_as_void(T::definition(types))
+        top_level_unit_as_void(F::Output::definition(types))
     }
 }
 
@@ -345,13 +344,13 @@ fn push_argument(
 
 fn command_from_parts(
     metadata: tauri::ipc::CommandMetadata,
-    accessor: Cow<'static, str>,
+    accessor: &'static str,
     args: Vec<CommandArg>,
     result: Option<DataType>,
 ) -> Command {
     Command {
         name: Cow::Borrowed(metadata.name),
-        accessor,
+        accessor: Cow::Borrowed(accessor),
         args,
         result,
         docs: Cow::Borrowed(metadata.docs),
@@ -367,11 +366,9 @@ fn command_from_parts(
 macro_rules! impl_command_signature {
     () => {
         impl CommandArguments<()> for () {
-            fn push_arguments(
-                _: &'static [&'static str],
-                _: &mut Types,
-                _: &mut Vec<CommandArg>,
-            ) {
+            fn push_arguments(_: &'static [&'static str], _: &mut Types) -> Vec<CommandArg> {
+                // A unit signature has no arguments, so the empty vector never allocates.
+                Vec::new()
             }
         }
 
@@ -387,7 +384,7 @@ macro_rules! impl_command_signature {
             fn into_command(
                 self,
                 metadata: tauri::ipc::CommandMetadata,
-                accessor: Cow<'static, str>,
+                accessor: &'static str,
                 types: &mut Types,
             ) -> Command
             where
@@ -395,8 +392,7 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                // A unit signature has no arguments, so the empty vector never allocates.
-                let args = Vec::new();
+                let args = Self::Args::push_arguments(metadata.arguments, types);
                 let result = Self::Result::to_datatype(types);
                 command_from_parts(metadata, accessor, args, result)
             }
@@ -407,20 +403,21 @@ macro_rules! impl_command_signature {
         where
             $($ty: CommandArgument<$marker>,)+
         {
-            fn push_arguments(
-                names: &'static [&'static str],
-                types: &mut Types,
-                args: &mut Vec<CommandArg>,
-            ) {
+            fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg> {
                 let mut names = names.iter().copied();
+                let mut args = Vec::with_capacity(names.len());
                 $(
                     // Resolving registers the type, so every argument is resolved even if
                     // `names` runs out; only the arguments Tauri names can be pushed.
                     let ty = $ty::to_datatype(types);
                     if let Some(name) = names.next() {
-                        push_argument(args, name, ty, types);
+                        push_argument(&mut args, name, ty, types);
                     }
                 )+
+                // A skipped injected or wildcard argument leaves the reservation short.
+                // Drop the spare slots so the builder does not retain them forever.
+                args.shrink_to_fit();
+                args
             }
         }
 
@@ -437,7 +434,7 @@ macro_rules! impl_command_signature {
             fn into_command(
                 self,
                 metadata: tauri::ipc::CommandMetadata,
-                accessor: Cow<'static, str>,
+                accessor: &'static str,
                 types: &mut Types,
             ) -> Command
             where
@@ -445,14 +442,8 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                // `metadata.arguments` lists every argument including injected ones,
-                // so its length is the exact capacity when none are skipped.
-                let mut args = Vec::with_capacity(metadata.arguments.len());
-                Self::Args::push_arguments(metadata.arguments, types, &mut args);
+                let args = Self::Args::push_arguments(metadata.arguments, types);
                 let result = Self::Result::to_datatype(types);
-                // A skipped injected or wildcard argument leaves the reservation short.
-                // Drop the spare slots so the builder does not retain them forever.
-                args.shrink_to_fit();
                 command_from_parts(metadata, accessor, args, result)
             }
         }
@@ -470,3 +461,9 @@ impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15, T16: M16);
