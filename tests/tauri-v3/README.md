@@ -71,11 +71,12 @@ channel argument types, plugin-prefixed exports, query generation, and generated
 mocks against the real v3 frontend API in all four error-handling modes.
 Shared semantic-channel tests run against both frontend majors in TypeScript and
 JSDoc, checking the original channel/callback id, ordered delivery, end-message
-cleanup, late handler assignment, and repeated/cross-module registration without
-stacking transforms. The adapter uses only the released `onmessage` API, not a
-speculative native `Channel.deserialize` method. Mapping remains attached when a
-channel is passed to an untransformed command: use a fresh channel when switching
-payload contracts. Mapped channels must remain extensible, not frozen/sealed.
+cleanup, late handler assignment, the frozen/sealed fallback, and unchanged
+enumeration/serialization. The adapter uses only the released `onmessage` API, not a
+speculative native `Channel.deserialize` method. As in Tauri, a channel is for one
+command call: create a fresh one rather than reusing it. A frozen or sealed channel
+still receives transformed values for the handler set before the call; a handler
+assigned later is not transformed.
 
 ## Known gaps
 

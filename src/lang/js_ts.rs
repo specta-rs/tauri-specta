@@ -392,7 +392,7 @@ fn runtime(
             if cfg.semantic_types.is_some()
                 && command.args.iter().any(|arg| standins.is_channel(&arg.ty))
             {
-                reserved_names.push("mapChannel");
+                reserved_names.push("__TAURI_MAP_CHANNEL");
             }
             let mut arguments = command_arguments(
                 command,
@@ -1021,7 +1021,7 @@ fn runtime(
             }
         }
         if needs_channel_mapping {
-            runtime_names.extend(["mapChannel", "channelTransform"].map(Cow::Borrowed));
+            runtime_names.push(Cow::Borrowed("__TAURI_MAP_CHANNEL"));
         }
         if enabled_mocks {
             runtime_names.extend(["__TAURI_MOCK_IPC", "mockCommands"].map(Cow::Borrowed));
@@ -2691,7 +2691,7 @@ fn channel_nested_error(site: ChannelSite<'_>, signature_subject: &str) -> Error
 /// The JavaScript expression that adapts one command argument for the IPC.
 ///
 /// A `Channel` payload is decoded as messages arrive, so the transform is
-/// registered on the channel itself: `mapChannel` keeps the channel the caller
+/// registered on the channel itself: `__TAURI_MAP_CHANNEL` keeps the channel the caller
 /// passed (and the callback id Rust addresses) intact on released APIs too. Every other
 /// argument is transformed before it is sent.
 fn invoke_argument(
@@ -2713,7 +2713,7 @@ fn invoke_argument(
             semantic_types_runtime_types,
         )
         .map(|transform| jsdoc_transform(transform, "v", jsdoc))
-        .map(|transform| format!("mapChannel({input}, (v) => {transform})"))
+        .map(|transform| format!("__TAURI_MAP_CHANNEL({input}, (v) => {transform})"))
     } else {
         render_result_transform_for_phase(
             dt,
@@ -2966,8 +2966,7 @@ const RESERVED_NDT_NAMES: &[&str] = &[
     "tauriEvents",
     "typedError",
     "makeEvent",
-    "mapChannel",
-    "channelTransform",
+    "__TAURI_MAP_CHANNEL",
 ];
 
 /// Names only the mocks runtime declares, and so only reserved on an export that
@@ -3181,53 +3180,31 @@ const MOCK_CALL_TYPES_JS: &str = r#"/**
  */
 "#;
 
-// Keep the original channel and its IPC callback. The symbol shares the mapping
-// across generated modules without retaining channels in a global registry.
-const MAP_CHANNEL_IMPL_TS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
-function mapChannel<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
-    const mapped: Channel<T> & {
-        [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T };
-    } = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
-        return channel;
-    }
-    const state = { handler: channel.onmessage, transform };
-    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (handler: (value: T) => void) => { state.handler = handler; },
-    });
-    Object.defineProperty(channel, channelTransform, { value: state });
+// Keep the original channel and its IPC callback. One command call gets one mapping,
+// so nothing needs to survive the call or be shared between generated modules.
+// `handler.call(channel, …)` keeps `this` bound to the channel, as Tauri's `#deliver` does.
+// The accessor is non-enumerable (the default) so keys, spread, and JSON are unchanged, and
+// configurable like the prototype accessor it shadows, so spies and redefinition still work.
+const MAP_CHANNEL_IMPL_TS: &str = r#"function __TAURI_MAP_CHANNEL<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
+    let handler = channel.onmessage;
+    channel.onmessage = (value: any) => handler.call(channel, transform(value));
+    // Expose the caller's handler. A frozen or sealed channel refuses this and keeps the wrapper.
+    Reflect.defineProperty(channel, "onmessage", { configurable: true, get: () => handler, set: (h) => { handler = h; } });
     return channel;
 }
 "#;
 
-const MAP_CHANNEL_IMPL_JS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
-/**
+const MAP_CHANNEL_IMPL_JS: &str = r#"/**
  * @template T
  * @param {Channel<T>} channel
  * @param {(value: any) => T} transform
  * @returns {Channel<T>}
  */
-function mapChannel(channel, transform) {
-    /** @type {Channel<T> & { [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T } }} */
-    const mapped = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
-        return channel;
-    }
-    const state = { handler: channel.onmessage, transform };
-    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (/** @type {(value: T) => void} */ handler) => { state.handler = handler; },
-    });
-    Object.defineProperty(channel, channelTransform, { value: state });
+function __TAURI_MAP_CHANNEL(channel, transform) {
+    let handler = channel.onmessage;
+    channel.onmessage = (value) => handler.call(channel, transform(value));
+    // Expose the caller's handler. A frozen or sealed channel refuses this and keeps the wrapper.
+    Reflect.defineProperty(channel, "onmessage", { configurable: true, get: () => handler, set: (h) => { handler = h; } });
     return channel;
 }
 "#;
