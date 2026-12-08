@@ -1067,7 +1067,7 @@ fn runtime(
         let shadows_global = |key: &str| {
             matches!(key, "Object" | "undefined")
                 || ((has_typed_error || enabled_mocks) && key == "Error")
-                || (needs_channel_mapping && key == "Symbol")
+                || (needs_channel_mapping && key == "Reflect")
                 || ((is_raw_request_used || cfg.semantic_types.is_some())
                     && matches!(key, "Array" | "Uint8Array"))
         };
@@ -3544,6 +3544,11 @@ mod tests {
         Ok(String::new())
     }
 
+    #[tauri::command]
+    fn semantic_channel(channel: tauri::ipc::Channel<SemanticBytes>) {
+        let _ = channel;
+    }
+
     #[deprecated(note = "use `other` */ instead")]
     #[tauri::command]
     fn deprecated_note_that_closes_the_comment() {}
@@ -4347,12 +4352,12 @@ mod tests {
             assert!(error.to_string().contains(key), "{error}");
         }
 
-        // Symbol is only read by channel mapping, and Error only by typed errors and mocks,
-        // so both are legal for a configuration that emits neither.
+        // Reflect is only read by channel mapping, and Error only by typed errors and
+        // mocks, so both are legal for a configuration that emits neither.
         let plain_path = dir.join("plain.ts");
         Builder::<tauri::Wry>::new()
             .error_handling(ErrorHandlingMode::Throw)
-            .constant("Symbol", 1)
+            .constant("Reflect", 1)
             .constant("Error", 1)
             .export(Typescript::default(), &plain_path)
             .expect("a Throw export with no channels reads neither global");
@@ -4370,6 +4375,33 @@ mod tests {
                 .contains("would shadow the 'Error' global"),
             "{error}"
         );
+
+        // The channel helper reads the Reflect global whenever a payload needs a
+        // transform, so a constant of that name would break the generated calls.
+        let error = Builder::<tauri::Wry>::new()
+            .commands(collect_commands![semantic_channel])
+            .semantic_types(semantic_bytes())
+            .constant("Reflect", 1)
+            .export(Typescript::default(), dir.join("channel-reflect.ts"))
+            .expect_err("channel mapping reads the Reflect global");
+        assert!(
+            error
+                .to_string()
+                .contains("would shadow the 'Reflect' global"),
+            "{error}"
+        );
+
+        // Symbol was only read by an earlier channel helper, so it is free again.
+        let channel_path = dir.join("channel-symbol.ts");
+        Builder::<tauri::Wry>::new()
+            .commands(collect_commands![semantic_channel])
+            .semantic_types(semantic_bytes())
+            .constant("Symbol", 1)
+            .export(Typescript::default(), &channel_path)
+            .expect("the channel helper no longer reads Symbol");
+        let ts = fs::read_to_string(channel_path).expect("failed to read TypeScript bindings");
+        assert!(ts.contains("export const Symbol = 1 as const;"), "{ts}");
+        assert!(ts.contains("Reflect.defineProperty(channel"), "{ts}");
 
         fs::remove_dir_all(dir).expect("failed to remove test output directory");
     }
