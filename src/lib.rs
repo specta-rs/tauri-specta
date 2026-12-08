@@ -594,8 +594,6 @@ mod name;
 
 pub use builder::{Builder, BuilderConfiguration, ErrorHandlingMode, MountEventsError};
 pub use casing::Casing;
-#[doc(hidden)]
-pub use commands::CollectedCommands;
 pub use commands::{Command, CommandArg, Commands};
 pub use event::{Event, Events, TypedEvent};
 pub use lang::LanguageExt;
@@ -635,15 +633,29 @@ pub mod internal {
 
     pub use specta::Type;
 
-    pub use crate::commands::CommandSignature;
+    pub use crate::commands::{CommandSignature, CommandTypeCollector, InvokeHandler};
 
     /// Called by `collect_commands!` to construct `Commands`.
     pub fn command<R: Runtime, F, T>(f: F, types: T) -> Commands<R>
     where
         F: Fn(Invoke<R>) -> bool + Send + Sync + 'static,
-        T: Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static,
+        T: Fn(&mut Types) -> Vec<Command> + Send + Sync + 'static,
     {
-        Commands(Arc::new(f), Arc::new(types))
+        Commands::new(Arc::new(f), Arc::new(types))
+    }
+
+    /// The invoke handler and type collector behind a command collection.
+    ///
+    /// Used by crates that recombine collections, such as `tauri-specta-query`.
+    pub fn into_parts<R: Runtime>(
+        commands: Commands<R>,
+    ) -> (Arc<InvokeHandler<R>>, Arc<CommandTypeCollector>) {
+        commands.into_parts()
+    }
+
+    /// Run a collection's type collector against `types`.
+    pub fn collect<R: Runtime>(commands: &Commands<R>, types: &mut Types) -> Vec<Command> {
+        commands.collect(types)
     }
 
     /// called by `collect_events` to register events to an `Events`

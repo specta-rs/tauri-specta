@@ -112,7 +112,7 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 use serde::Serialize;
 use specta::{Type, Types};
 use tauri::{Runtime, ipc::Invoke};
-use tauri_specta::{Casing, CollectedCommands, Command, Commands, Events};
+use tauri_specta::{Casing, Command, Commands, Events, internal};
 
 /// A collection of query commands, mutation commands, and their shared bindings.
 ///
@@ -140,15 +140,12 @@ impl<R: Runtime> CommandSet<R> {
     /// [`tauri_specta::collect_commands!`]. A command should appear in only one
     /// collection so it receives one unambiguous set of generated helpers.
     pub fn new(queries: Commands<R>, mutations: Commands<R>) -> Self {
-        let Commands(query_invoke, query_types) = queries;
-        let Commands(mutation_invoke, mutation_types) = mutations;
+        let (query_invoke, query_types) = internal::into_parts(queries);
+        let (mutation_invoke, mutation_types) = internal::into_parts(mutations);
 
         let mut types = Types::default();
-        let query_collected = query_types(&mut types);
-        let mutation_collected = mutation_types(&mut types);
-
-        let query_commands = query_collected.commands;
-        let mutation_commands = mutation_collected.commands;
+        let query_commands = query_types(&mut types);
+        let mutation_commands = mutation_types(&mut types);
 
         Self {
             handler: Arc::new(move |i| {
@@ -428,16 +425,15 @@ impl<R: Runtime> CommandSet<R> {
         let mut commands = self.queries;
         commands.extend(self.mutations);
         let types = self.types;
+        let handler = self.handler;
 
         let mut builder = tauri_specta::Builder::<R>::new()
-            .commands(Commands(
-                self.handler,
-                Arc::new(move |tys| {
+            .commands(internal::command(
+                move |invoke| handler(invoke),
+                move |tys| {
                     tys.extend(&types);
-                    CollectedCommands {
-                        commands: commands.clone(),
-                    }
-                }),
+                    commands.clone()
+                },
             ))
             .events(self.events)
             .function_casing(self.function_casing);

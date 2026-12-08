@@ -144,7 +144,7 @@ impl TypeRegistration {
     fn apply<R: Runtime>(&self, commands: &Commands<R>, cfg: &mut BuilderConfiguration) {
         match self {
             Self::Commands => {
-                cfg.commands = (commands.1)(&mut cfg.types).commands;
+                cfg.commands = commands.collect(&mut cfg.types);
                 if let Some(name) = crate::commands::duplicate_command_name(&cfg.commands) {
                     panic!(
                         "Command '{name}' is registered multiple times. Remove the duplicate registration."
@@ -661,7 +661,7 @@ impl<R: Runtime> Builder<R> {
 
     /// The Tauri invoke handler to trigger commands registered with the builder.
     pub fn invoke_handler(&self) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-        let commands = self.commands.0.clone();
+        let commands = self.commands.handler().clone();
         move |invoke| commands(invoke)
     }
 

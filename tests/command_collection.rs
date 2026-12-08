@@ -2,7 +2,7 @@
 
 use specta::Types;
 use tauri::test::MockRuntime;
-use tauri_specta::{Commands, collect_commands};
+use tauri_specta::{Commands, collect_commands, internal};
 
 #[tauri::command]
 fn export() {}
@@ -45,8 +45,8 @@ fn sixteen_args(
 #[test]
 fn collects_a_sixteen_argument_command() {
     let commands: Commands<MockRuntime> = collect_commands![sixteen_args];
-    let metadata = (commands.1)(&mut Types::default());
-    let command = &metadata.commands[0];
+    let metadata = internal::collect(&commands, &mut Types::default());
+    let command = &metadata[0];
 
     assert_eq!(
         command
@@ -63,9 +63,8 @@ fn collects_a_sixteen_argument_command() {
 #[test]
 fn collector_does_not_shadow_command_names() {
     let commands: Commands<MockRuntime> = collect_commands![export, types, collected];
-    let metadata = (commands.1)(&mut Types::default());
+    let metadata = internal::collect(&commands, &mut Types::default());
     let signatures: Vec<_> = metadata
-        .commands
         .iter()
         .map(|command| (command.name.as_ref(), command.args.len()))
         .collect();
@@ -96,9 +95,8 @@ fn attributes_gate_the_metadata_and_the_invoke_handler() {
         #[cfg(any())]
         never,
     ];
-    let metadata = (commands.1)(&mut Types::default());
+    let metadata = internal::collect(&commands, &mut Types::default());
     let names: Vec<_> = metadata
-        .commands
         .iter()
         .map(|command| command.name.as_ref())
         .collect();

@@ -76,7 +76,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         };
         inferences.push(quote! {
             #(#attrs)*
-            #collected.commands.push(#call);
+            #collected.push(#call);
         });
     }
 
@@ -85,8 +85,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             ::tauri::generate_handler![#(#handlers),*],
             |#[allow(unused_variables)] #types: &mut ::specta::Types| {
                 #[allow(unused_mut)]
-                let mut #collected =
-                    ::tauri_specta::CollectedCommands::with_capacity(#command_count);
+                let mut #collected = ::std::vec::Vec::with_capacity(#command_count);
                 #(#inferences)*
                 #collected
             },

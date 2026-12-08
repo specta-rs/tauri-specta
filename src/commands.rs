@@ -42,40 +42,60 @@ pub struct CommandArg {
     pub ty: DataType,
 }
 
-/// The command metadata produced by a [`CommandTypeCollector`].
+/// The invoke handler type Tauri's `Builder::invoke_handler` accepts.
 #[doc(hidden)]
-#[derive(Default)]
-pub struct CollectedCommands {
-    /// The registered commands, in registration order.
-    pub commands: Vec<Command>,
-}
-
-impl CollectedCommands {
-    /// Construct an empty collection with room for exactly `capacity` commands.
-    ///
-    /// `collect_commands!` knows the command count, so the vector is sized once
-    /// instead of growing by doubling while the commands are pushed.
-    #[doc(hidden)]
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            commands: Vec::with_capacity(capacity),
-        }
-    }
-}
+pub type InvokeHandler<R> = dyn Fn(Invoke<R>) -> bool + Send + Sync + 'static;
 
 /// Type-erased collector used by [`Commands`] to register command metadata.
+///
+/// A collection runs its collector once, against the [`Types`] registry it is exported
+/// with, and gets the registered commands back in registration order.
 #[doc(hidden)]
-pub type CommandTypeCollector = dyn Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static;
+pub type CommandTypeCollector = dyn Fn(&mut Types) -> Vec<Command> + Send + Sync + 'static;
 
 /// A wrapper around the output of the `collect_commands` macro.
 ///
-/// This acts to seal the implementation details of the macro.
+/// This acts to seal the implementation details of the macro. The fields are private so
+/// the macro, and crates that recombine collections, go through the hidden
+/// [`internal`](crate::internal) helpers instead.
+///
+/// ```compile_fail
+/// # use tauri::test::MockRuntime;
+/// use tauri_specta::Commands;
+///
+/// fn split<R: tauri::Runtime>(commands: Commands<R>) {
+///     let _ = commands.0;
+/// }
+/// ```
 pub struct Commands<R: Runtime>(
-    // TODO: Explain these being public
-    // Bounds copied from `tauri::Builder::invoke_handler`
-    pub Arc<dyn Fn(Invoke<R>) -> bool + Send + Sync + 'static>,
-    pub Arc<CommandTypeCollector>,
+    // Bounds copied from `tauri::Builder::invoke_handler`.
+    Arc<InvokeHandler<R>>,
+    Arc<CommandTypeCollector>,
 );
+
+impl<R: Runtime> Commands<R> {
+    pub(crate) fn new(
+        handler: Arc<InvokeHandler<R>>,
+        collector: Arc<CommandTypeCollector>,
+    ) -> Self {
+        Self(handler, collector)
+    }
+
+    /// Split the collection into its invoke handler and type collector.
+    pub(crate) fn into_parts(self) -> (Arc<InvokeHandler<R>>, Arc<CommandTypeCollector>) {
+        (self.0, self.1)
+    }
+
+    /// The invoke handler registered with Tauri.
+    pub(crate) fn handler(&self) -> &Arc<InvokeHandler<R>> {
+        &self.0
+    }
+
+    /// Run the type collector against `types`, returning the registered commands.
+    pub(crate) fn collect(&self, types: &mut Types) -> Vec<Command> {
+        (self.1)(types)
+    }
+}
 
 impl<R: Runtime> fmt::Debug for Commands<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -85,16 +105,16 @@ impl<R: Runtime> fmt::Debug for Commands<R> {
 
 impl<R: Runtime> Default for Commands<R> {
     fn default() -> Self {
-        Self(
+        Self::new(
             Arc::new(tauri::generate_handler![]),
-            Arc::new(|_: &mut Types| CollectedCommands::default()),
+            Arc::new(|_: &mut Types| Vec::new()),
         )
     }
 }
 
 impl<R: Runtime> Clone for Commands<R> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), self.1.clone())
+        Self::new(self.0.clone(), self.1.clone())
     }
 }
 
