@@ -21,6 +21,12 @@ struct EventEmit {
     value: String,
 }
 
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+struct __TAURI_MAP_CHANNEL {
+    value: String,
+}
+
 fn export<L: LanguageExt>(
     builder: &Builder<MockRuntime>,
     language: L,
@@ -42,6 +48,14 @@ fn jsdoc_allows_types_named_after_typescript_only_runtime_helpers() {
     let builder = Builder::<MockRuntime>::new().typ::<EventEmit>();
     export(&builder, JSDoc::default(), "bindings.js")
         .expect("the JSDoc runtime has no `EventEmit` typedef for this name to collide with");
+}
+
+#[test]
+fn types_named_after_the_channel_helper_are_rejected() {
+    let builder = Builder::<MockRuntime>::new().typ::<__TAURI_MAP_CHANNEL>();
+    let err = export(&builder, Typescript::default(), "bindings.ts")
+        .expect_err("the runtime declares `__TAURI_MAP_CHANNEL`");
+    assert!(err.contains("must be renamed"), "unexpected error: {err}");
 }
 
 #[test]

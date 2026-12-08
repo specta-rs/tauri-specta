@@ -392,7 +392,7 @@ fn runtime(
             if cfg.semantic_types.is_some()
                 && command.args.iter().any(|arg| standins.is_channel(&arg.ty))
             {
-                reserved_names.push("mapChannel");
+                reserved_names.push("__TAURI_MAP_CHANNEL");
             }
             let mut arguments = command_arguments(
                 command,
@@ -1021,7 +1021,7 @@ fn runtime(
             }
         }
         if needs_channel_mapping {
-            runtime_names.extend(["mapChannel", "channelTransform"].map(Cow::Borrowed));
+            runtime_names.push(Cow::Borrowed("__TAURI_MAP_CHANNEL"));
         }
         if enabled_mocks {
             runtime_names.extend(["__TAURI_MOCK_IPC", "mockCommands"].map(Cow::Borrowed));
@@ -2691,7 +2691,7 @@ fn channel_nested_error(site: ChannelSite<'_>, signature_subject: &str) -> Error
 /// The JavaScript expression that adapts one command argument for the IPC.
 ///
 /// A `Channel` payload is decoded as messages arrive, so the transform is
-/// registered on the channel itself: `mapChannel` keeps the channel the caller
+/// registered on the channel itself: `__TAURI_MAP_CHANNEL` keeps the channel the caller
 /// passed (and the callback id Rust addresses) intact on released APIs too. Every other
 /// argument is transformed before it is sent.
 fn invoke_argument(
@@ -2713,7 +2713,7 @@ fn invoke_argument(
             semantic_types_runtime_types,
         )
         .map(|transform| jsdoc_transform(transform, "v", jsdoc))
-        .map(|transform| format!("mapChannel({input}, (v) => {transform})"))
+        .map(|transform| format!("__TAURI_MAP_CHANNEL({input}, (v) => {transform})"))
     } else {
         render_result_transform_for_phase(
             dt,
@@ -2966,8 +2966,7 @@ const RESERVED_NDT_NAMES: &[&str] = &[
     "tauriEvents",
     "typedError",
     "makeEvent",
-    "mapChannel",
-    "channelTransform",
+    "__TAURI_MAP_CHANNEL",
 ];
 
 /// Names only the mocks runtime declares, and so only reserved on an export that
@@ -3181,53 +3180,93 @@ const MOCK_CALL_TYPES_JS: &str = r#"/**
  */
 "#;
 
-// Keep the original channel and its IPC callback. The symbol shares the mapping
-// across generated modules without retaining channels in a global registry.
-const MAP_CHANNEL_IMPL_TS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
-function mapChannel<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
-    const mapped: Channel<T> & {
-        [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T };
-    } = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
+// Keep the original channel and its IPC callback. The mapping's state hangs off the
+// accessor (or, on a channel that can't take it, the wrapper) under a well-known
+// symbol, so generated modules share it without a global registry and the channel
+// gains no property beyond the non-enumerable `onmessage` accessor.
+const MAP_CHANNEL_IMPL_TS: &str = r#"function __TAURI_MAP_CHANNEL<T>(channel: Channel<T>, transform: (value: any) => T): Channel<T> {
+    type Mapping = { handler: (value: T) => void; transform: (value: any) => T };
+    type Branded = { [key: symbol]: Mapping };
+    const brand = Symbol.for("tauri-specta.channelState");
+    const accessor = Object.getOwnPropertyDescriptor(channel, "onmessage")?.get as Branded | undefined;
+    const current = channel.onmessage;
+    const previous = current ? (current as unknown as Branded)[brand] : undefined;
+    if (accessor?.[brand]) {
+        // The accessor carries the state, and a frozen channel can't replace it, so
+        // update in place. Registering again replaces the transform, not the handler.
+        accessor[brand].transform = transform;
         return channel;
     }
-    const state = { handler: channel.onmessage, transform };
-    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (handler: (value: T) => void) => { state.handler = handler; },
-    });
-    Object.defineProperty(channel, channelTransform, { value: state });
+    // Reuse the handler from an earlier fallback registration rather than wrapping
+    // the wrapper it installed.
+    const handler = previous ? previous.handler : current;
+    const state: Mapping = { handler, transform };
+    const wrapper = (value: any) => state.handler.call(channel, state.transform(value));
+    Object.defineProperty(wrapper, brand, { value: state });
+    if (!Object.isExtensible(channel)) {
+        // A frozen or sealed channel can't take the accessor below. Tauri's `onmessage`
+        // setter still works on it (it writes a private field), so wrap the current handler.
+        channel.onmessage = wrapper;
+        return channel;
+    }
+    // Drop any own accessor so this assignment writes Tauri's own handler slot;
+    // `current` above already holds the handler it returned.
+    Reflect.deleteProperty(channel, "onmessage");
+    channel.onmessage = wrapper;
+    const get = () => state.handler;
+    const set = (handler: (value: T) => void) => { state.handler = handler; };
+    Object.defineProperty(get, brand, { value: state });
+    Object.defineProperty(channel, "onmessage", { configurable: true, get, set });
     return channel;
 }
 "#;
 
-const MAP_CHANNEL_IMPL_JS: &str = r#"const channelTransform = Symbol.for("tauri-specta.channelTransform");
+const MAP_CHANNEL_IMPL_JS: &str = r#"/**
+ * @template T
+ * @typedef {{ handler: (value: T) => void; transform: (value: any) => T }} ChannelMapping
+ */
 /**
  * @template T
  * @param {Channel<T>} channel
  * @param {(value: any) => T} transform
  * @returns {Channel<T>}
  */
-function mapChannel(channel, transform) {
-    /** @type {Channel<T> & { [channelTransform]?: { handler: (value: T) => void; transform: (value: any) => T } }} */
-    const mapped = channel;
-    const existing = mapped[channelTransform];
-    if (existing) {
-        existing.transform = transform;
+function __TAURI_MAP_CHANNEL(channel, transform) {
+    const brand = Symbol.for("tauri-specta.channelState");
+    const accessor = /** @type {{ [key: symbol]: ChannelMapping<T> } | undefined} */ (
+        Object.getOwnPropertyDescriptor(channel, "onmessage")?.get
+    );
+    const current = channel.onmessage;
+    const previous = current
+        ? /** @type {{ [key: symbol]: ChannelMapping<T> }} */ (/** @type {unknown} */ (current))[brand]
+        : undefined;
+    if (accessor?.[brand]) {
+        // The accessor carries the state, and a frozen channel can't replace it, so
+        // update in place. Registering again replaces the transform, not the handler.
+        accessor[brand].transform = transform;
         return channel;
     }
-    const state = { handler: channel.onmessage, transform };
-    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(channel, "onmessage", {
-        configurable: true,
-        get: () => state.handler,
-        set: (/** @type {(value: T) => void} */ handler) => { state.handler = handler; },
-    });
-    Object.defineProperty(channel, channelTransform, { value: state });
+    // Reuse the handler from an earlier fallback registration rather than wrapping
+    // the wrapper it installed.
+    const handler = previous ? previous.handler : current;
+    /** @type {ChannelMapping<T>} */
+    const state = { handler, transform };
+    const wrapper = (/** @type {any} */ value) => state.handler.call(channel, state.transform(value));
+    Object.defineProperty(wrapper, brand, { value: state });
+    if (!Object.isExtensible(channel)) {
+        // A frozen or sealed channel can't take the accessor below. Tauri's `onmessage`
+        // setter still works on it (it writes a private field), so wrap the current handler.
+        channel.onmessage = wrapper;
+        return channel;
+    }
+    // Drop any own accessor so this assignment writes Tauri's own handler slot;
+    // `current` above already holds the handler it returned.
+    Reflect.deleteProperty(channel, "onmessage");
+    channel.onmessage = wrapper;
+    const get = () => state.handler;
+    const set = (/** @type {(value: T) => void} */ handler) => { state.handler = handler; };
+    Object.defineProperty(get, brand, { value: state });
+    Object.defineProperty(channel, "onmessage", { configurable: true, get, set });
     return channel;
 }
 "#;

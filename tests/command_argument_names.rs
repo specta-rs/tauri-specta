@@ -113,7 +113,9 @@ fn transforms_use_safe_locals_and_original_payload_keys() {
 
     for out in [&ts, &js] {
         assert!(
-            out.contains("mapChannel: _mapChannel, onProgress: mapChannel(onProgress,"),
+            out.contains(
+                r#""channel_argument", { mapChannel, onProgress: __TAURI_MAP_CHANNEL(onProgress,"#
+            ),
             "{out}"
         );
         assert!(out.contains(r#"{ ...value, "1st":"#), "{out}");
