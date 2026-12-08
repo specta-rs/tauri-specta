@@ -2016,13 +2016,17 @@ impl Format for SpectaFormat {
             specta_serde::PhasesFormat.map_type(types, dt)?
         };
 
+        // `cast_bigint` rewrites a node in place, so the clone it needs is only paid
+        // for a datatype that actually contains a bigint. Without the check, every
+        // non-inert field would copy its whole subtree for a walk that changes
+        // nothing, which is most of the render's allocations.
         Ok(match self.bigint_rules {
-            Some(rules) => {
+            Some(rules) if contains_bigint(&dt, rules) => {
                 let mut dt = dt.into_owned();
                 cast_bigint(&mut dt, rules);
                 Cow::Owned(dt)
             }
-            None => dt,
+            _ => dt,
         })
     }
 }
