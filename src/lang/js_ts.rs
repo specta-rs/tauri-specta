@@ -3021,6 +3021,11 @@ const RESERVED_NDT_NAMES: &[&str] = &[
     // A type alias shadows the global of the same name for the whole module, and the
     // runtime's types use `Promise` in both exporters.
     "Promise",
+    // The renderer emits `Record<string, never>` for an empty struct and
+    // `Exclude<string, ...>` for an untagged enum's fallback, so a user type with either
+    // name shadows the utility type and the bindings stop compiling (TS2315).
+    "Record",
+    "Exclude",
     "__TAURI_EVENT",
     "__TAURI_INVOKE",
     "tauriEvents",
