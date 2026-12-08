@@ -96,7 +96,7 @@ export type Profile = {
 	userId: number,
 	displayName: string,
 	tags: string[],
-	homepage: string | null,
+	homepage?: string | null,
 	scores: { [key in string]: number },
 };
 

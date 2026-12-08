@@ -196,7 +196,7 @@ fn runtime(
     // `@param`/`@returns` documentation. Sizing the buffer from those counts keeps the
     // common export from doubling its way up to the final length.
     let mut out = String::with_capacity(
-        4096 + cfg.commands.len() * 192 + cfg.events.len() * 128 + exporter.types.len() * 96,
+        4096 + cfg.commands.len() * 192 + cfg.events.len() * 128 + exporter.types.named_len() * 96,
     );
     let mut needs_channel_mapping = false;
     // Command types are rendered again for the mock handler signature, so the commands'
@@ -205,7 +205,7 @@ fn runtime(
 
     if let Some((ndt, name)) = exporter
         .types
-        .into_unsorted_iter()
+        .iter_unsorted()
         .filter(|ndt| ndt.ty.is_some())
         .find_map(|ndt| {
             runtime_scope_name(jsdoc, exporter.layout, ndt)
@@ -1037,7 +1037,7 @@ fn runtime(
         if !jsdoc && matches!(exporter.layout, Layout::Namespaces | Layout::Files) {
             let rendered = exporter
                 .types
-                .into_unsorted_iter()
+                .iter_unsorted()
                 .filter(|ndt| ndt.ty.is_some())
                 .collect::<Vec<_>>();
             if exporter.layout == Layout::Namespaces && !rendered.is_empty() {
@@ -1950,7 +1950,7 @@ impl SpectaFormat {
 }
 
 impl Format for SpectaFormat {
-    fn map_types(&'_ self, types: &Types) -> Result<Cow<'_, Types>, specta::FormatError> {
+    fn map_types<'a>(&'a self, types: &'a Types) -> Result<Cow<'a, Types>, specta::FormatError> {
         let mut types = if self.disable_serde_phases {
             specta_serde::Format.map_types(types)
         } else {
@@ -1963,7 +1963,7 @@ impl Format for SpectaFormat {
         // and neither rewrites these definitions - they carry no serde attributes -, so
         // hiding them afterwards renders the same output.
         let hide_std_result = self.hide_std_result;
-        types.to_mut().iter_mut(|ndt| {
+        types.to_mut().for_each_named_mut(|ndt| {
             if is_ipc_standin(ndt) || (hide_std_result && is_result_ndt(ndt)) {
                 ndt.ty = None;
             }
@@ -1986,29 +1986,26 @@ impl Format for SpectaFormat {
         })
     }
 
-    fn map_type(
-        &'_ self,
-        types: &Types,
-        dt: &DataType,
-    ) -> Result<Cow<'_, DataType>, specta::FormatError> {
+    fn map_type<'a>(
+        &'a self,
+        types: &'a Types,
+        dt: &'a DataType,
+    ) -> Result<Cow<'a, DataType>, specta::FormatError> {
         // `specta_serde` only rewrites and validates what serde attributes describe, and
         // those live on structs, enums and the named types they reference. A datatype
         // built from primitives, lists, maps, tuples and nullables therefore cannot be
         // affected, and the exporter asks for one of these per field and per command
         // argument, so skipping the pass keeps that walk off the hot path. A remap rule
         // can still match inside, so the remapper is applied on its own when one does.
-        //
-        // The format hook only lends its output for as long as `self`, so the exporter
-        // would clone whatever this returns; hand it the value instead of a borrow.
         if is_serde_inert(dt) {
-            return Ok(Cow::Owned(match self.bigint_rules {
+            return Ok(match self.bigint_rules {
                 Some(rules) if contains_bigint(dt, rules) => {
                     let mut dt = dt.clone();
                     cast_bigint(&mut dt, rules);
-                    dt
+                    Cow::Owned(dt)
                 }
-                _ => dt.clone(),
-            }));
+                _ => Cow::Borrowed(dt),
+            });
         }
 
         let dt = if self.disable_serde_phases {
@@ -2142,7 +2139,7 @@ fn cast_bigint_fields(fields: &mut Fields, rules: &BigintRules) {
 
 /// Replace the bigints in every definition in `types`, including generic defaults, in place.
 fn cast_bigints(types: &mut Types, rules: &BigintRules) {
-    types.iter_mut(|ndt| {
+    types.for_each_named_mut(|ndt| {
         // `to_mut` copies the parameter list, so only a type that declares a default pays
         // for it; a definition of a bare `T` or `U` has no type to remap.
         if ndt.generics.iter().any(|generic| generic.default.is_some()) {
@@ -2269,7 +2266,7 @@ fn std_result_is_used(cfg: &BuilderConfiguration, types: &Types) -> bool {
         .events
         .values()
         .any(|(_, r)| datatype_contains_std_result(&DataType::Reference(r.clone()), types))
-        || types.into_unsorted_iter().any(|ndt| {
+        || types.iter_unsorted().any(|ndt| {
             if is_result_ndt(ndt) {
                 false
             } else {
@@ -2440,7 +2437,7 @@ impl IpcStandins {
     /// reference to each one comes from. Their identity is what the checks below compare.
     fn find(types: &Types) -> Self {
         let mut standins = Self::default();
-        for ndt in types.into_unsorted_iter() {
+        for (reference, ndt) in types.iter_references() {
             let slot = match ndt.name.as_ref() {
                 "TAURI_REQUEST" => &mut standins.request,
                 "TAURI_RESPONSE" => &mut standins.response,
@@ -2448,7 +2445,7 @@ impl IpcStandins {
                 _ => continue,
             };
             if slot.is_none() && ndt.module_path.starts_with("tauri::") {
-                *slot = Some(ndt.reference(Vec::new()));
+                *slot = Some(Reference::Named(reference));
             }
         }
         standins
@@ -2608,7 +2605,7 @@ fn validate_channel_placement(
 ) -> Result<(), Error> {
     // Covers events, `Builder::typ`, and command results that are named types: a channel
     // anywhere in a definition renders as an undefined reference name.
-    for ndt in types.into_unsorted_iter() {
+    for ndt in types.iter_unsorted() {
         let mut visited = BTreeSet::new();
         if let Some(site) = nested_channel_in_named_type(ndt, types, &mut visited) {
             return Err(channel_nested_error(site, ""));
@@ -2922,7 +2919,7 @@ fn semantic_types_runtime_types(cfg: &BuilderConfiguration) -> Result<Option<Typ
 
     let mut types = cfg.types.clone();
     if !std_result_is_used(cfg, &types) {
-        types.iter_mut(|ndt| {
+        types.for_each_named_mut(|ndt| {
             if is_result_ndt(ndt) {
                 ndt.ty = None;
             }
@@ -3386,7 +3383,6 @@ mod tests {
     use specta::{
         Type,
         datatype::{DataType, Primitive},
-        specta,
     };
     use specta_typescript::{JSDoc, Layout, Typescript, define, semantic};
 
@@ -3394,13 +3390,11 @@ mod tests {
     use crate::{Builder, ErrorHandlingMode, collect_commands};
 
     #[tauri::command]
-    #[specta]
     fn nullable_result() -> Result<Option<String>, String> {
         Ok(None)
     }
 
     #[tauri::command]
-    #[specta]
     fn nullable_error() -> Result<String, ()> {
         Ok(String::new())
     }
@@ -3477,7 +3471,6 @@ mod tests {
     }
 
     #[tauri::command]
-    #[specta]
     fn nested_semantic_bytes(input: NestedSemanticBytes) -> NestedSemanticBytes {
         input
     }
@@ -3509,37 +3502,31 @@ mod tests {
     }
 
     #[tauri::command]
-    #[specta]
     fn unit_struct_error() -> Result<String, UnitError> {
         Ok(String::new())
     }
 
     #[tauri::command]
-    #[specta]
     fn generic_nullable_error() -> Result<String, GenericError<()>> {
         Ok(String::new())
     }
 
     #[tauri::command]
-    #[specta]
     fn untagged_nullable_error() -> Result<String, UntaggedError> {
         Ok(String::new())
     }
 
     #[tauri::command]
-    #[specta]
     fn floating_point_error() -> Result<String, f64> {
         Ok(String::new())
     }
 
     #[tauri::command]
-    #[specta]
     fn semantic_nullable_error() -> Result<String, SemanticError> {
         Ok(String::new())
     }
 
     #[tauri::command]
-    #[specta]
     fn bigint_error() -> Result<String, u64> {
         Ok(String::new())
     }
@@ -4514,7 +4501,8 @@ mod tests {
             let mut types = Types::default();
             types.register_mut::<InlineUser>();
 
-            let shapes = NamedDataType::new("Shapes", &mut types, |_, ndt| {
+            let shapes = types.declare({
+                let mut ndt = NamedDataType::new("Shapes");
                 let mut variants = Enum::default();
                 variants.variants.push(("Unit".into(), Variant::unit()));
                 variants.variants.push((
@@ -4573,17 +4561,21 @@ mod tests {
                         )
                         .build(),
                 );
+                ndt
             });
 
-            let generic = NamedDataType::new("Generic", &mut types, |_, ndt| {
+            let generic = types.declare({
+                let mut ndt = NamedDataType::new("Generic");
                 ndt.generics = Cow::Owned(vec![GenericDefinition::new(
                     "T".into(),
                     Some(Primitive::u64.into()),
                 )]);
                 ndt.ty = Some(DataType::Generic(Generic::new("T".into())));
+                ndt
             });
 
-            NamedDataType::new("References", &mut types, |_, ndt| {
+            types.declare({
+                let mut ndt = NamedDataType::new("References");
                 ndt.ty = Some(
                     Struct::named()
                         .field(
@@ -4599,6 +4591,7 @@ mod tests {
                         )
                         .build(),
                 );
+                ndt
             });
 
             types
@@ -4629,7 +4622,7 @@ mod tests {
         /// Every definition's debug form, sorted so two collections compare stably.
         fn snapshot(types: &Types) -> Vec<String> {
             let mut out = types
-                .into_unsorted_iter()
+                .iter_unsorted()
                 .map(|ndt| format!("{ndt:?}"))
                 .collect::<Vec<_>>();
             out.sort();
@@ -4673,8 +4666,8 @@ mod tests {
             let cases = [
                 DataType::Primitive(Primitive::u64),
                 DataType::Primitive(Primitive::u32),
-                DataType::List(List::new(Primitive::i128.into()).into()),
-                DataType::Map(Map::new(Primitive::u128.into(), Primitive::str.into()).into()),
+                DataType::List(List::new(Primitive::i128.into())),
+                DataType::Map(Map::new(Primitive::u128.into(), Primitive::str.into())),
                 DataType::Nullable(Box::new(Primitive::usize.into())),
                 DataType::Tuple(Tuple::new(vec![
                     Primitive::isize.into(),

@@ -104,3 +104,9 @@ specta-util = { version = "0.0.15" }
 tauri = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
 tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
 tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
+# Unreleased specta main, for its export performance work.
+specta = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-macros = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-serde = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-util = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }

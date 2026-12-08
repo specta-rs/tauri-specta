@@ -67,7 +67,7 @@ impl<F: FnOnce(&BuilderConfiguration)> LanguageExt for Inspect<F> {
 
 fn names(cfg: &BuilderConfiguration) -> BTreeSet<&str> {
     cfg.types
-        .into_unsorted_iter()
+        .iter_unsorted()
         .filter(|ty| ty.module_path == module_path!())
         .map(|ty| ty.name.as_ref())
         .collect()
@@ -76,7 +76,7 @@ fn names(cfg: &BuilderConfiguration) -> BTreeSet<&str> {
 #[test]
 fn replacing_commands_drops_only_the_old_command_types() {
     let mut explicit = Types::default().register::<SharedPayload>();
-    explicit.iter_mut(|ty| {
+    explicit.for_each_named_mut(|ty| {
         if ty.name == "SharedPayload" {
             ty.name = "ExplicitSharedPayload".into();
         }

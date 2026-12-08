@@ -227,13 +227,13 @@ export const MAX_RETRIES = 3;
 	*		userId: number,
 	*		displayName: string,
 	*		tags: string[],
-	*		homepage: string | null,
+	*		homepage?: string | null,
 	*		scores: { [key in string]: number },
 	*	}} Profile
 	* @property {number} userId
 	* @property {string} displayName
 	* @property {string[]} tags
-	* @property {string | null} homepage
+	* @property {string | null} [homepage]
 	* @property {{ [key in string]: number }} scores
 	*
 	* @typedef {{
