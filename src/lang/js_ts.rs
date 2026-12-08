@@ -623,18 +623,25 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = rendered_types.render(
-                        dt_err,
-                        if err_semantic_type {
-                            Phase::Deserialize
-                        } else {
-                            Phase::Serialize
-                        },
-                        Phase::Deserialize,
-                        &exporter,
-                        cfg,
-                        semantic_types_runtime_types,
-                    )?;
+                    // ResultUnknown types the error as `unknown`, so rendering the
+                    // declared error here would require a type the bindings never use
+                    // (and could fail for one they cannot render).
+                    let err = if cfg.error_handling == ErrorHandlingMode::ResultUnknown {
+                        "unknown".to_string()
+                    } else {
+                        rendered_types.render(
+                            dt_err,
+                            if err_semantic_type {
+                                Phase::Deserialize
+                            } else {
+                                Phase::Serialize
+                            },
+                            Phase::Deserialize,
+                            &exporter,
+                            cfg,
+                            semantic_types_runtime_types,
+                        )?
+                    };
                     invoke_ts = if specialize_jsdoc {
                         format!("/** @type {{typeof typedError<{ok}, {err}>}} */ (typedError)")
                     } else {
@@ -777,18 +784,24 @@ fn runtime(
                         cfg,
                         semantic_types_runtime_types,
                     )?;
-                    let err = rendered_types.render(
-                        dt_err,
-                        if err_semantic_type {
-                            Phase::Deserialize
-                        } else {
-                            Phase::Serialize
-                        },
-                        Phase::Deserialize,
-                        &exporter,
-                        cfg,
-                        semantic_types_runtime_types,
-                    )?;
+                    // ResultUnknown types the error as `unknown`, so the declared error
+                    // is not rendered for the JSDoc return type either.
+                    let err = if cfg.error_handling == ErrorHandlingMode::ResultUnknown {
+                        "unknown".to_string()
+                    } else {
+                        rendered_types.render(
+                            dt_err,
+                            if err_semantic_type {
+                                Phase::Deserialize
+                            } else {
+                                Phase::Serialize
+                            },
+                            Phase::Deserialize,
+                            &exporter,
+                            cfg,
+                            semantic_types_runtime_types,
+                        )?
+                    };
 
                     result_type(cfg.error_handling, &ok, &err)
                 } else {
@@ -3778,8 +3791,9 @@ mod tests {
             !ts.contains("instanceof Error"),
             "TypeScript runtime should not rethrow:\n{ts}"
         );
-        // The `Err` type argument is still passed even though it no longer types the error.
-        assert!(ts.contains("typedError<string | null, string>"));
+        // The error is typed `unknown`, so the declared `Err` type is not rendered as an
+        // unused type argument.
+        assert!(ts.contains("typedError<string | null, unknown>"));
 
         let js_path = output_dir.join("bindings.js");
         builder
@@ -3802,6 +3816,37 @@ mod tests {
             !js.contains("instanceof Error"),
             "JSDoc runtime should not rethrow:\n{js}"
         );
+
+        fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
+    }
+
+    #[test]
+    fn result_unknown_does_not_render_the_declared_error_type() {
+        // `u64` is forbidden by the default BigInt behavior, but ResultUnknown types the
+        // error as `unknown`, so the declared error never reaches the bindings.
+        let output_dir = std::env::temp_dir().join(format!(
+            "tauri-specta-result-unknown-unrenderable-error-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&output_dir).expect("failed to create test output directory");
+
+        for (name, export_ts) in [("bindings.ts", true), ("bindings.js", false)] {
+            let path = output_dir.join(name);
+            let builder = Builder::<tauri::Wry>::new()
+                .commands(collect_commands![bigint_error])
+                .error_handling(ErrorHandlingMode::ResultUnknown);
+            if export_ts {
+                builder
+                    .export(Typescript::default(), &path)
+                    .expect("ResultUnknown should not render the error type");
+                let ts = fs::read_to_string(&path).expect("failed to read TypeScript bindings");
+                assert!(ts.contains("typedError<string, unknown>"), "{ts}");
+            } else {
+                builder
+                    .export(JSDoc::default(), &path)
+                    .expect("ResultUnknown should not render the error type");
+            }
+        }
 
         fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
     }
