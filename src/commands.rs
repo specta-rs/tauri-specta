@@ -118,14 +118,14 @@ pub(crate) fn duplicate_command_name(commands: &[Command]) -> Option<&str> {
 ///
 /// Implemented for function references that Tauri's `#[tauri::command]` macro accepts,
 /// so commands only need `#[tauri::command]`. Every argument the frontend sends, and
-/// the result, must implement `specta::Type`, and a command may take at most ten
+/// the result, must implement `specta::Type`, and a command may take at most sixteen
 /// arguments. The marker parameter keeps the argument-count and result-kind
 /// implementations from overlapping.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "this function cannot be collected as a Tauri command",
     label = "not a supported command signature",
-    note = "commands may take at most ten arguments",
+    note = "commands may take at most sixteen arguments",
     note = "commands must be free functions whose argument and result types implement `specta::Type`"
 )]
 pub trait CommandSignature<TMarker> {
@@ -441,3 +441,9 @@ impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15);
+impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15, T16: M16);

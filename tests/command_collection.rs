@@ -17,6 +17,49 @@ fn collected(first: String, second: String) -> String {
     first + &second
 }
 
+/// Tauri's handler has no argument limit, so the collector must accept the same
+/// wide signatures. Sixteen is the conventional serde/std tuple bound.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn sixteen_args(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+    i: u32,
+    j: u32,
+    k: u32,
+    l: u32,
+    m: u32,
+    n: u32,
+    o: u32,
+    p: u32,
+) -> u32 {
+    a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p
+}
+
+#[test]
+fn collects_a_sixteen_argument_command() {
+    let commands: Commands<MockRuntime> = collect_commands![sixteen_args];
+    let metadata = (commands.1)(&mut Types::default());
+    let command = &metadata.commands[0];
+
+    assert_eq!(
+        command
+            .args
+            .iter()
+            .map(|arg| arg.name.as_ref())
+            .collect::<Vec<_>>(),
+        [
+            "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"
+        ]
+    );
+}
+
 #[test]
 fn collector_does_not_shadow_command_names() {
     let commands: Commands<MockRuntime> = collect_commands![export, types, collected];
