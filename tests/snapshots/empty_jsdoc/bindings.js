@@ -108,13 +108,17 @@ function makeEvent(name, serialize, deserialize) {
         listen: (cb) => __TAURI_EVENT.listen(name, mapEvent(cb)),
         /** @param {__TAURI_EVENT.EventCallback<TListen>} cb */
         once: (cb) => __TAURI_EVENT.once(name, mapEvent(cb)),
-        /** @param {TEmit} payload */
-        emit: (payload) => __TAURI_EVENT.emit(name, mapPayload(payload)),
         /**
-         * @param {__TAURI_EVENT.EventTarget | string} to
-         * @param {TEmit} payload
+         * A unit payload takes no argument, matching `EventEmit`, while the optional
+         * payload keeps `emit(null)` calls working.
+         * @type {TEmit extends null ? (payload?: TEmit) => Promise<void> : (payload: TEmit) => Promise<void>}
          */
-        emitTo: (to, payload) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)),
+        emit: /** @type {any} */ ((/** @type {TEmit} */ payload) => __TAURI_EVENT.emit(name, mapPayload(payload))),
+        /**
+         * The same null special case applies to `emitTo`'s payload.
+         * @type {TEmit extends null ? (target: __TAURI_EVENT.EventTarget | string, payload?: TEmit) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: TEmit) => Promise<void>}
+         */
+        emitTo: /** @type {any} */ ((/** @type {__TAURI_EVENT.EventTarget | string} */ to, /** @type {TEmit} */ payload) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload))),
     };
 
     /** @param {import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window} target */
@@ -123,13 +127,17 @@ function makeEvent(name, serialize, deserialize) {
         listen: (cb) => target.listen(name, mapEvent(cb)),
         /** @param {__TAURI_EVENT.EventCallback<TListen>} cb */
         once: (cb) => target.once(name, mapEvent(cb)),
-        /** @param {TEmit} payload */
-        emit: (payload) => target.emit(name, mapPayload(payload)),
         /**
-         * @param {__TAURI_EVENT.EventTarget | string} to
-         * @param {TEmit} payload
+         * A unit payload takes no argument, matching `EventEmit`, while the optional
+         * payload keeps `emit(null)` calls working.
+         * @type {TEmit extends null ? (payload?: TEmit) => Promise<void> : (payload: TEmit) => Promise<void>}
          */
-        emitTo: (to, payload) => target.emitTo(to, name, mapPayload(payload)),
+        emit: /** @type {any} */ ((/** @type {TEmit} */ payload) => target.emit(name, mapPayload(payload))),
+        /**
+         * The same null special case applies to `emitTo`'s payload.
+         * @type {TEmit extends null ? (target: __TAURI_EVENT.EventTarget | string, payload?: TEmit) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: TEmit) => Promise<void>}
+         */
+        emitTo: /** @type {any} */ ((/** @type {__TAURI_EVENT.EventTarget | string} */ to, /** @type {TEmit} */ payload) => target.emitTo(to, name, mapPayload(payload))),
     });
 
     return Object.assign(fn, base);
