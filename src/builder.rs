@@ -615,16 +615,11 @@ impl<R: Runtime> Builder<R> {
     /// The first event whose resolved Tauri name is not one Tauri accepts.
     fn first_invalid_event_name(&self) -> Option<(&'static str, String)> {
         let plugin_name = self.cfg.plugin_name;
-        self.cfg
-            .events
-            .keys()
-            .find(|name| !is_valid_tauri_event_name(&resolve_tauri_event_name(plugin_name, name)))
-            .map(|&event| {
-                (
-                    event,
-                    resolve_tauri_event_name(plugin_name, event).into_owned(),
-                )
-            })
+        self.cfg.events.keys().find_map(|&event| {
+            // A plugin namespace makes resolving allocate, so resolve each name once.
+            let resolved = resolve_tauri_event_name(plugin_name, event);
+            (!is_valid_tauri_event_name(&resolved)).then(|| (event, resolved.into_owned()))
+        })
     }
 
     /// Mount all of the events in the builder onto a Tauri app.
