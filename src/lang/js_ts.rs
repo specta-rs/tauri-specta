@@ -2494,13 +2494,19 @@ fn is_reference_to(dt: &DataType, standin: Option<&Reference>) -> bool {
 }
 
 /// Whether `ndt` is one of the stand-in definitions Tauri's derives register for its IPC
-/// request and response types.
+/// types.
 ///
-/// They describe how Tauri passes a whole request in or serializes a bare response, not a
-/// type the frontend sees, so the bindings render them as `InvokeArgs`/`unknown` instead.
+/// They describe how Tauri passes a whole request in, serializes a bare response, or hands
+/// out a channel, not a type the frontend sees, so the bindings render them as
+/// `InvokeArgs`/`unknown`/`Channel<T>` instead. Tauri v3 gives them opaque bodies, which
+/// no exporter can render, so they are dropped here rather than exported. `TAURI_CHANNEL`
+/// keeps `TSend` in the named reference's generics, so hiding only its body still lets
+/// `Channel<T>` be rendered from the use site.
 fn is_ipc_standin(ndt: &NamedDataType) -> bool {
-    matches!(ndt.name.as_ref(), "TAURI_REQUEST" | "TAURI_RESPONSE")
-        && ndt.module_path.starts_with("tauri::")
+    matches!(
+        ndt.name.as_ref(),
+        "TAURI_CHANNEL" | "TAURI_REQUEST" | "TAURI_RESPONSE"
+    ) && ndt.module_path.starts_with("tauri::")
 }
 
 /// Where a `Channel` was found in a position Tauri can't use it.
@@ -2918,13 +2924,15 @@ fn semantic_types_runtime_types(cfg: &BuilderConfiguration) -> Result<Option<Typ
     }
 
     let mut types = cfg.types.clone();
-    if !std_result_is_used(cfg, &types) {
-        types.for_each_named_mut(|ndt| {
-            if is_result_ndt(ndt) {
-                ndt.ty = None;
-            }
-        });
-    }
+    // This graph is the one semantic rules resolve references through, so it drops the
+    // same bodies the exported graph does. Tauri v3 gives the stand-ins opaque bodies,
+    // which are never rendered and are meaningless to a rule.
+    let hide_std_result = !std_result_is_used(cfg, &types);
+    types.for_each_named_mut(|ndt| {
+        if is_ipc_standin(ndt) || (hide_std_result && is_result_ndt(ndt)) {
+            ndt.ty = None;
+        }
+    });
 
     let types = if cfg.disable_serde_phases {
         specta_serde::Format.map_types(&types)

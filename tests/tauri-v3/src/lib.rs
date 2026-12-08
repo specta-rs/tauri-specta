@@ -12,6 +12,7 @@ mod version_parity;
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use specta_typescript::{JSDoc, Typescript};
     use tauri::test::MockRuntime;
     use tauri_specta::{Builder, Event, collect_commands};
 
@@ -110,5 +111,48 @@ mod tests {
     fn exports_bindings_for_frontend_checks() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bindings");
         version_parity::export(&dir);
+    }
+
+    #[tauri::command]
+    fn raw_request(request: tauri::ipc::Request<'_>) -> tauri::ipc::Response {
+        let _ = request;
+        tauri::ipc::Response::new(Vec::<u8>::new())
+    }
+
+    #[tauri::command]
+    fn channel_arg(channel: tauri::ipc::Channel<u32>) {
+        let _ = channel;
+    }
+
+    /// Tauri's derives register stand-ins for its IPC types, and v3 gives them opaque
+    /// bodies no exporter can render. Their definitions must never reach the bindings:
+    /// `Channel<T>` comes from the reference's generic arguments, while `Request` and
+    /// `Response` render as `InvokeArgs` and `unknown`.
+    ///
+    /// This passes against the pinned prerelease, which still gives the stand-ins
+    /// renderable bodies; it becomes a regression test once that pin is bumped to a v3
+    /// build with the opaque definitions.
+    #[test]
+    fn opaque_ipc_standins_are_hidden() {
+        let dir =
+            std::env::temp_dir().join(format!("tauri-specta-v3-standins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let builder =
+            Builder::<MockRuntime>::new().commands(collect_commands![raw_request, channel_arg]);
+        builder
+            .export(Typescript::default(), dir.join("bindings.ts"))
+            .unwrap();
+        builder
+            .export(JSDoc::default(), dir.join("bindings.js"))
+            .unwrap();
+
+        for file in ["bindings.ts", "bindings.js"] {
+            let bindings = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert!(bindings.contains("Channel<number>"), "{file}: {bindings}");
+            assert!(!bindings.contains("TAURI_CHANNEL"), "{file}: {bindings}");
+            assert!(!bindings.contains("TAURI_REQUEST"), "{file}: {bindings}");
+            assert!(!bindings.contains("TAURI_RESPONSE"), "{file}: {bindings}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
