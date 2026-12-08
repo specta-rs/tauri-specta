@@ -39,10 +39,9 @@ fn hello_world(my_name: String) -> String {
 }
 ```
 
-This needs a Tauri build containing
-[tauri-apps/tauri#15326](https://github.com/tauri-apps/tauri/pull/15326), which is
-merged upstream but not yet released; Tauri Specta cannot be released until Tauri
-ships it. A `#[deprecated]` command is referenced by value to infer its signature;
+This needs Tauri 2.13 or newer, the release that shipped
+[tauri-apps/tauri#15326](https://github.com/tauri-apps/tauri/pull/15326). A
+`#[deprecated]` command is referenced by value to infer its signature;
 if your crate denies the `deprecated` lint, add `#[allow(deprecated)]` where you
 call `collect_commands!`.
 

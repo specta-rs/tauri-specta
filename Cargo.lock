@@ -3173,7 +3173,8 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 [[package]]
 name = "tauri"
 version = "2.13.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad570590a6620bd7a767910958cdc581308bef2ccae4a2b794f0347aa5169b75"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3206,11 +3207,11 @@ dependencies = [
  "serialize-to-javascript",
  "specta",
  "swift-rs",
- "tauri-build 2.8.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-build",
  "tauri-macros",
  "tauri-runtime",
  "tauri-runtime-wry",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
  "thiserror 2.0.21",
  "tokio",
  "tray-icon",
@@ -3236,26 +3237,7 @@ dependencies = [
  "serde_json",
  "static_vcruntime",
  "strsim",
- "tauri-utils 2.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "tauri-winres",
- "walkdir",
-]
-
-[[package]]
-name = "tauri-build"
-version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
-dependencies = [
- "anyhow",
- "cargo_toml",
- "dirs",
- "glob",
- "json-patch",
- "semver",
- "serde_json",
- "static_vcruntime",
- "strsim",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
  "tauri-winres",
  "walkdir",
 ]
@@ -3263,7 +3245,8 @@ dependencies = [
 [[package]]
 name = "tauri-codegen"
 version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96c0e6d4ad77790f6da7ac445f1a8908211785e5324bb6a9662582f3ac127231"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -3277,7 +3260,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "syn 2.0.119",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
  "thiserror 2.0.21",
  "uuid",
  "walkdir",
@@ -3286,14 +3269,15 @@ dependencies = [
 [[package]]
 name = "tauri-macros"
 version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "564854181dbca954a49e852140be2d810c4fc3e882538e8f530bb197bd69cfec"
 dependencies = [
  "heck",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
  "tauri-codegen",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
 ]
 
 [[package]]
@@ -3308,7 +3292,7 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "tauri-utils 2.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tauri-utils",
  "walkdir",
 ]
 
@@ -3328,7 +3312,8 @@ dependencies = [
 [[package]]
 name = "tauri-runtime"
 version = "2.13.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33ebc9c0fc7a10f26169edd4adcc8798030cd025b2621791fe7f7e0330105c68"
 dependencies = [
  "cookie",
  "dpi",
@@ -3341,7 +3326,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
  "thiserror 2.0.21",
  "url",
  "webkit2gtk",
@@ -3352,7 +3337,8 @@ dependencies = [
 [[package]]
 name = "tauri-runtime-wry"
 version = "2.13.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34a8d0c102664aaec2d2bfc4e8c4375e253a4192f574bb4352517c152643c6a8"
 dependencies = [
  "gtk",
  "http",
@@ -3365,7 +3351,7 @@ dependencies = [
  "softbuffer",
  "tao",
  "tauri-runtime",
- "tauri-utils 2.11.0 (git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726)",
+ "tauri-utils",
  "url",
  "webkit2gtk",
  "webview2-com",
@@ -3400,7 +3386,7 @@ dependencies = [
  "specta",
  "specta-typescript",
  "tauri",
- "tauri-build 2.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tauri-build",
  "tauri-specta",
  "thiserror 2.0.21",
  "tokio",
@@ -3413,7 +3399,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
- "tauri-build 2.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tauri-build",
  "tauri-plugin-specta-example",
 ]
 
@@ -3426,7 +3412,7 @@ dependencies = [
  "specta",
  "specta-typescript",
  "tauri",
- "tauri-build 2.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tauri-build",
  "tauri-specta",
  "tauri-specta-query",
 ]
@@ -3467,42 +3453,6 @@ name = "tauri-utils"
 version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92"
-dependencies = [
- "anyhow",
- "cargo_metadata",
- "ctor",
- "dom_query",
- "dunce",
- "glob",
- "http",
- "infer",
- "json-patch",
- "log",
- "memchr",
- "phf",
- "plist",
- "proc-macro2",
- "quote",
- "regex",
- "schemars 0.8.22",
- "semver",
- "serde",
- "serde-untagged",
- "serde_json",
- "serde_with",
- "swift-rs",
- "thiserror 2.0.21",
- "toml",
- "url",
- "urlpattern",
- "uuid",
- "walkdir",
-]
-
-[[package]]
-name = "tauri-utils"
-version = "2.11.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
 dependencies = [
  "anyhow",
  "brotli",

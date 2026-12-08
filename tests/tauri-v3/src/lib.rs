@@ -1,4 +1,4 @@
-//! Consumer tests for the published Tauri v3 prerelease, without the workspace's v2 patch.
+//! Consumer tests for the published Tauri v3 prerelease, without the workspace's v2 override.
 
 #[cfg(test)]
 #[path = "../../support/semantic_channels.rs"]

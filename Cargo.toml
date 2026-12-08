@@ -52,7 +52,7 @@ dhat = "0.3"
 # Only the bigint remap test uses it: the in-place walk it checks replaced it, so the
 # crate itself no longer depends on it.
 specta-util = { workspace = true }
-tauri = { version = "2", default-features = false, features = ["test", "wry"] }
+tauri = { version = "2.13", default-features = false, features = ["test", "wry"] }
 
 [[bench]]
 name = "export"
@@ -85,10 +85,12 @@ todo = { level = "warn", priority = -1 }
 panic_in_result_fn = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-# Admit every v3 alpha; v3 betas and stable wait for a tested bound update.
-# Applications select their Tauri major, and a v3 application pins its Tauri
-# family exactly, so the alpha it builds against is the one it chose and tested.
-tauri = { version = ">=2, <3.0.0-beta", default-features = false }
+# 2.13 is the first release with the command metadata and IPC Specta impls that
+# Tauri Specta reads. Admit every v3 alpha; v3 betas and stable wait for a tested
+# bound update. Applications select their Tauri major, and a v3 application pins
+# its Tauri family exactly, so the alpha it builds against is the one it chose and
+# tested.
+tauri = { version = ">=2.13, <3.0.0-beta", default-features = false }
 tauri-build = { version = "2" }
 tauri-plugin = { version = "2" }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
@@ -97,13 +99,6 @@ specta-serde = { version = "0.0.15" }
 specta-util = { version = "0.0.15" }
 
 [patch.crates-io]
-# Tauri's primary branch is `dev`. Pinned to the commit that contains #16374
-# (`ipc::Request`/`Response` Specta impls) and #15326 (command introspection), both
-# of which are unreleased. Tauri Specta cannot be released until Tauri ships them in
-# a minor; swap these for the published version then.
-tauri = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
-tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
-tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "4bcbccecce3d1fde7826e1147f73f07fd4f89726" }
 # Unreleased specta main, for its export performance work.
 specta = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
 specta-macros = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }

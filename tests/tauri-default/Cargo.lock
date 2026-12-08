@@ -2543,7 +2543,8 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 [[package]]
 name = "tauri"
 version = "2.13.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad570590a6620bd7a767910958cdc581308bef2ccae4a2b794f0347aa5169b75"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2590,7 +2591,8 @@ dependencies = [
 [[package]]
 name = "tauri-build"
 version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97cc0781e9d66f684d7150507d5423fc05322312ddfd12f24c30e833cf183153"
 dependencies = [
  "anyhow",
  "cargo_toml",
@@ -2609,7 +2611,8 @@ dependencies = [
 [[package]]
 name = "tauri-codegen"
 version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96c0e6d4ad77790f6da7ac445f1a8908211785e5324bb6a9662582f3ac127231"
 dependencies = [
  "base64 0.23.1",
  "ico",
@@ -2631,7 +2634,8 @@ dependencies = [
 [[package]]
 name = "tauri-macros"
 version = "2.8.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "564854181dbca954a49e852140be2d810c4fc3e882538e8f530bb197bd69cfec"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2644,7 +2648,8 @@ dependencies = [
 [[package]]
 name = "tauri-runtime"
 version = "2.13.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33ebc9c0fc7a10f26169edd4adcc8798030cd025b2621791fe7f7e0330105c68"
 dependencies = [
  "cookie",
  "dpi",
@@ -2725,7 +2730,8 @@ dependencies = [
 [[package]]
 name = "tauri-utils"
 version = "2.11.0"
-source = "git+https://github.com/tauri-apps/tauri?rev=4bcbccecce3d1fde7826e1147f73f07fd4f89726#4bcbccecce3d1fde7826e1147f73f07fd4f89726"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92"
 dependencies = [
  "anyhow",
  "cargo_metadata",

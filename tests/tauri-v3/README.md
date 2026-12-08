@@ -5,7 +5,7 @@
 > build contains tauri-apps/tauri#15326.
 
 This standalone workspace tests the real library manifests against published
-`tauri = 3.0.0-alpha.6`, without inheriting the main workspace's v2 patch. Its
+`tauri = 3.0.0-alpha.6`, without inheriting the main workspace's v2 dependency. Its
 frontend install uses `@tauri-apps/api = 3.0.0-alpha.3`. Both lockfiles are
 committed so a new alpha cannot silently change the tested APIs.
 
@@ -81,8 +81,8 @@ assigned later is not transformed.
 ## Known gaps
 
 - IPC `Request` and `Response` lack upstream Specta impls in this published
-  prerelease. The main workspace's v2 patch does not apply to v3 and would not
-  propagate to downstream applications anyway. Track
+  prerelease. The v2 implementation does not apply to v3 and would not propagate
+  to downstream applications anyway. Track
   [tauri-apps/tauri#16374](https://github.com/tauri-apps/tauri/pull/16374) and its
   v3 release/backport before claiming binary IPC support without patches.
 - The published frontend event mock omits the listener id in emitted payloads,

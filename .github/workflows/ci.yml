@@ -129,7 +129,7 @@ jobs:
         if: matrix.toolchain == 'stable'
         run: cargo clippy --locked --all-targets -- -D warnings
       # This fixture has its own lockfile and uses published v3, not the v2
-      # applications or the root workspace's Tauri patch. No Wry/GTK is needed.
+      # applications. No Wry/GTK is needed.
       - name: Run v3 consumer tests and generate bindings
         run: cargo test --locked
       - name: The v3 opt-in resolves Tauri v3

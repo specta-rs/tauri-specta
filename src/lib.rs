@@ -13,17 +13,15 @@
 //! To get started run the following commands to add the required dependencies to your `Cargo.toml`:
 //!
 //! ```sh
-//! cargo add tauri@2.0 specta@=2.0.0-rc.28 specta-typescript@0.0.15
+//! cargo add tauri@2.13 specta@=2.0.0-rc.28 specta-typescript@0.0.15
 //! # `javascript` for JSDoc, `typescript` for Typescript
 //! cargo add tauri-specta@=2.0.0-rc.29 --features derive,typescript,javascript
 //! ```
 //!
 //! <section class="warning">
 //!
-//! Commands are typed from Tauri's command metadata, which needs a Tauri build
-//! containing [tauri-apps/tauri#15326](https://github.com/tauri-apps/tauri/pull/15326).
-//! That is merged upstream but not part of a release yet, so Tauri Specta cannot be
-//! released until Tauri ships it. Pin Tauri from `dev` in the meantime.
+//! Commands are typed from Tauri's command metadata, which needs Tauri 2.13 or
+//! newer ([tauri-apps/tauri#15326](https://github.com/tauri-apps/tauri/pull/15326)).
 //!
 //! </section>
 //!
@@ -600,8 +598,7 @@ pub use lang::LanguageExt;
 /// Collect commands and their types.
 ///
 /// Commands only need `#[tauri::command]`: this reads their arguments, result, docs
-/// and deprecation from Tauri's command metadata. It needs a Tauri build containing
-/// tauri-apps/tauri#15326, which is not in a release yet.
+/// and deprecation from Tauri's command metadata, so it needs Tauri 2.13 or newer.
 pub use tauri_specta_macros::collect_commands;
 
 /// Implements the [`Event`](trait@crate::Event) trait for a struct.
