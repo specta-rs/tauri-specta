@@ -1424,6 +1424,13 @@ fn write_jsdoc_text(out: &mut String, text: &str) {
 /// form. Accessors and event names come from user input via `Casing`, so the quoting rules
 /// have to be the renderer's rather than `write_js_string_literal`'s JSON ones.
 fn write_object_literal_key(out: &mut String, key: &str) {
+    // `{ __proto__: value }` runs the legacy prototype setter instead of defining a
+    // property, and quoting the key does not help; only a computed key defines one.
+    if key == "__proto__" {
+        out.push_str("[\"__proto__\"]");
+        return;
+    }
+
     if is_js_identifier(key) {
         out.push_str(key);
         return;
@@ -1459,7 +1466,11 @@ fn write_object_literal_key(out: &mut String, key: &str) {
 /// produces keys like `hello-world`, which have to be quoted. This is the same rule
 /// `specta_typescript` applies to struct field names.
 fn js_object_key(accessor: &str) -> Cow<'_, str> {
-    if is_js_identifier(accessor) {
+    // `{ __proto__: value }` runs the legacy prototype setter instead of defining a
+    // property, and quoting the key does not help; only a computed key defines one.
+    if accessor == "__proto__" {
+        Cow::Borrowed("[\"__proto__\"]")
+    } else if is_js_identifier(accessor) {
         Cow::Borrowed(accessor)
     } else {
         let mut key = String::with_capacity(accessor.len() + 2);
@@ -3418,7 +3429,7 @@ mod tests {
     };
     use specta_typescript::{JSDoc, Layout, Typescript, define, semantic};
 
-    use super::write_js_string_literal;
+    use super::{js_object_key, write_js_string_literal, write_object_literal_field};
     use crate::{Builder, ErrorHandlingMode, collect_commands};
 
     #[tauri::command]
@@ -4193,6 +4204,18 @@ mod tests {
                 "escaping {case:?}"
             );
         }
+    }
+
+    #[test]
+    fn prototype_key_is_emitted_as_a_computed_object_key() {
+        // `{ __proto__: value }` sets the object's prototype instead of defining a
+        // property, and quoting the key does not help; only a computed key defines it.
+        assert_eq!(js_object_key("__proto__"), "[\"__proto__\"]");
+        assert_eq!(js_object_key("proto"), "proto");
+
+        let mut out = String::new();
+        write_object_literal_field(&mut out, "__proto__", "", None, "handler");
+        assert_eq!(out, "\t[\"__proto__\"]: handler");
     }
 
     #[test]
