@@ -318,15 +318,22 @@
 //! ```
 //!
 //! When a channel's payload contains a [semantic type](#semantic-frontend-types),
-//! the generated binding registers the payload transform on the channel using
-//! the published `onmessage` getter/setter API. The channel id Tauri addresses stays
-//! unchanged. Handlers can be replaced after registration, and repeated registration
-//! replaces rather than stacks transforms. A channel can only carry one deserializer.
-//! The mapping remains attached even when the channel is passed to
-//! a command whose payload has **no transform**. Use a fresh channel when switching
-//! between transformed and untransformed payloads, and do not share a channel
-//! concurrently between commands needing different transforms. Registration adds
-//! properties to the channel, so leave it extensible (do not freeze or seal it).
+//! the generated binding applies the payload transform to every message the channel
+//! receives. It registers the transform on the channel you pass, using the published
+//! `onmessage` getter/setter, and leaves both the channel and the channel id Tauri
+//! addresses unchanged. You can set or replace `onmessage` at any time, and
+//! `channel.onmessage` returns the handler you assigned.
+//!
+//! A channel carries one transform. It stays attached if the channel is later passed to
+//! a command whose payload has **no transform**, and the last command to register one
+//! wins, so give each payload shape its own channel. A channel also belongs to one
+//! command call: create a fresh one for each call rather than reusing it.
+//!
+//! A frozen or sealed channel still works. It has no room for the accessor the binding
+//! normally installs, so the transform wraps the handler the channel already had. On
+//! such a channel only that handler receives transformed values; one assigned after the
+//! call bypasses the transform, and `onmessage` reads back the wrapper rather than your
+//! function.
 //!
 //! ## Custom types
 //!

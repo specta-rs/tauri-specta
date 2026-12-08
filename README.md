@@ -146,9 +146,12 @@ for coverage and details. The range admits every 3.0.0 alpha, but only alpha.6 i
 tested; pin that version for experimental v3 support. Tauri v3 betas **and v3
 stable** are excluded until the dependency upper bound is updated.
 
-Semantic mappings remain attached to their channel, including when passed to an
-untransformed command. Use a fresh channel when switching payload contracts, and
-leave mapped channels extensible (do not freeze or seal them).
+Semantic mappings are applied to the channel you pass: the generated binding registers
+the transform on the real `Channel`, its id is unchanged, and handlers can be set or
+replaced at any time. A mapping remains attached when the channel is passed to an
+untransformed command, so use a fresh channel when switching payload contracts. A
+frozen or sealed channel still works, but on it the transform only covers the handler
+set before the call. Tauri does not support reusing a channel across command calls.
 
 ## Development
 
