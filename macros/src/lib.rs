@@ -67,7 +67,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             .last()
             .map_or_else(Span::call_site, |segment| segment.ident.span());
         let call = quote_spanned! {span=>
-            ::tauri_specta::internal::infer_command(
+            ::tauri_specta::internal::CommandSignature::into_command(
                 #command,
                 ::tauri::command_metadata!(#stripped),
                 #accessor,

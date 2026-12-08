@@ -142,7 +142,7 @@ pub trait CommandSignature<TMarker> {
     fn into_command(
         self,
         metadata: tauri::ipc::CommandMetadata,
-        accessor: Cow<'static, str>,
+        accessor: &'static str,
         types: &mut Types,
     ) -> Command
     where
@@ -341,13 +341,13 @@ fn push_argument(
 
 fn command_from_parts(
     metadata: tauri::ipc::CommandMetadata,
-    accessor: Cow<'static, str>,
+    accessor: &'static str,
     args: Vec<CommandArg>,
     result: Option<DataType>,
 ) -> Command {
     Command {
         name: Cow::Borrowed(metadata.name),
-        accessor,
+        accessor: Cow::Borrowed(accessor),
         args,
         result,
         docs: Cow::Borrowed(metadata.docs),
@@ -381,7 +381,7 @@ macro_rules! impl_command_signature {
             fn into_command(
                 self,
                 metadata: tauri::ipc::CommandMetadata,
-                accessor: Cow<'static, str>,
+                accessor: &'static str,
                 types: &mut Types,
             ) -> Command
             where
@@ -431,7 +431,7 @@ macro_rules! impl_command_signature {
             fn into_command(
                 self,
                 metadata: tauri::ipc::CommandMetadata,
-                accessor: Cow<'static, str>,
+                accessor: &'static str,
                 types: &mut Types,
             ) -> Command
             where

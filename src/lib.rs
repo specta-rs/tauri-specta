@@ -621,7 +621,7 @@ pub mod internal {
     //! Nothing in this module has to conform to semver so it should not be used outside of this crate.
     //! It has to be public so the macro's can access it.
 
-    use std::{any::TypeId, borrow::Cow, sync::Arc};
+    use std::{any::TypeId, sync::Arc};
 
     use specta::{Types, datatype::DataType};
     use tauri::{Runtime, ipc::Invoke};
@@ -630,6 +630,8 @@ pub mod internal {
 
     pub use specta::Type;
 
+    pub use crate::commands::CommandSignature;
+
     /// Called by `collect_commands!` to construct `Commands`.
     pub fn command<R: Runtime, F, T>(f: F, types: T) -> Commands<R>
     where
@@ -637,22 +639,6 @@ pub mod internal {
         T: Fn(&mut Types) -> CollectedCommands + Send + Sync + 'static,
     {
         Commands(Arc::new(f), Arc::new(types))
-    }
-
-    /// Called by `collect_commands!` once per command. Returns the command's binding
-    /// metadata, including the Rust identifier used for its frontend accessor.
-    pub fn infer_command<F, M>(
-        f: F,
-        metadata: tauri::ipc::CommandMetadata,
-        accessor: &'static str,
-        types: &mut Types,
-    ) -> Command
-    where
-        F: crate::commands::CommandSignature<M>,
-        F::Args: crate::commands::CommandArguments<F::ArgMarkers>,
-        F::Result: crate::commands::CommandResult<F::ResultMarker>,
-    {
-        f.into_command(metadata, Cow::Borrowed(accessor), types)
     }
 
     /// called by `collect_events` to register events to an `Events`
