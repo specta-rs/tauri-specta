@@ -72,6 +72,18 @@ fn collector_does_not_shadow_command_names() {
     assert_eq!(signatures, [("export", 0), ("types", 1), ("collected", 2)]);
 }
 
+/// The handler returned by `invoke_handler` captures the commands registered at that
+/// point, so registering commands afterwards would leave it silently empty. That is
+/// rejected in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "called after Builder::invoke_handler")]
+fn registering_commands_after_invoke_handler_is_rejected() {
+    let builder = tauri_specta::Builder::<MockRuntime>::new();
+    let _handler = builder.invoke_handler();
+    let _ = builder.commands(collect_commands![export]);
+}
+
 #[tauri::command]
 fn always() -> &'static str {
     "always"

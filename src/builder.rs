@@ -1,4 +1,11 @@
-use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt, io,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
@@ -120,6 +127,11 @@ pub struct Builder<R: Runtime> {
     commands: Commands<R>,
     cfg: BuilderConfiguration,
     type_registrations: Vec<TypeRegistration>,
+    /// Set once `invoke_handler` has captured the current command handler.
+    ///
+    /// Registering commands after that would leave the captured handler stale, so the
+    /// debug assertion in [`Builder::commands`] rejects it.
+    handler_taken: AtomicBool,
 }
 
 impl<R: Runtime> fmt::Debug for Builder<R> {
@@ -250,6 +262,7 @@ impl<R: Runtime> Default for Builder<R> {
             commands: Default::default(),
             cfg: Default::default(),
             type_registrations: Vec::new(),
+            handler_taken: AtomicBool::new(false),
         }
     }
 }
@@ -260,6 +273,8 @@ impl<R: Runtime> Clone for Builder<R> {
             commands: self.commands.clone(),
             cfg: self.cfg.clone(),
             type_registrations: self.type_registrations.clone(),
+            // The clone has not handed its handler to Tauri yet.
+            handler_taken: AtomicBool::new(false),
         }
     }
 }
@@ -400,7 +415,8 @@ impl<R: Runtime> Builder<R> {
     /// Register commands with the builder.
     ///
     /// This replaces any previously registered commands, including types collected
-    /// only for those commands.
+    /// only for those commands. Call it before [`Builder::invoke_handler`], which
+    /// captures the handler at the point it is called.
     ///
     /// # Panics
     ///
@@ -408,6 +424,9 @@ impl<R: Runtime> Builder<R> {
     /// name, so a duplicate would silently keep only the last registration. This is checked
     /// here rather than at export so it also fires in release builds, which usually don't
     /// export bindings.
+    ///
+    /// In debug builds it also panics when [`Builder::invoke_handler`] has already captured
+    /// the command handler.
     ///
     /// # Example
     ///
@@ -422,6 +441,10 @@ impl<R: Runtime> Builder<R> {
     /// let mut builder = Builder::<tauri::Wry>::new().commands(collect_commands![hello_world]);
     /// ```
     pub fn commands(mut self, commands: Commands<R>) -> Self {
+        debug_assert!(
+            !self.handler_taken.load(Ordering::Relaxed),
+            "Builder::commands was called after Builder::invoke_handler. The handler captured earlier would not include these commands; register commands before calling invoke_handler."
+        );
         self.commands = commands;
         self.register(TypeRegistration::Commands)
     }
@@ -660,7 +683,13 @@ impl<R: Runtime> Builder<R> {
     }
 
     /// The Tauri invoke handler to trigger commands registered with the builder.
+    ///
+    /// The returned closure captures the commands registered at the moment it is called,
+    /// so call it after [`Builder::commands`]. Registering commands afterwards would
+    /// leave the returned handler without them; debug builds panic instead of silently
+    /// dropping those commands.
     pub fn invoke_handler(&self) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+        self.handler_taken.store(true, Ordering::Relaxed);
         let commands = self.commands.handler().clone();
         move |invoke| commands(invoke)
     }
