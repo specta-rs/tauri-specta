@@ -676,35 +676,13 @@ pub mod internal {
         type_id: TypeId,
         build: fn(&mut Types) -> specta::datatype::Reference,
     ) {
-        // Keep the first type and record the conflict. The panic here used to abort
-        // builder construction; mount and export report it instead.
-        match events.events.get(name) {
-            // The same type listed twice resolves to the same name and registration, so
-            // it is not a conflict; naming both sides would just report one type twice.
-            Some(first) if first.type_id == type_id => {}
-            Some(first) => {
-                if !events
-                    .duplicates
-                    .iter()
-                    .any(|duplicate| duplicate.name == name)
-                {
-                    events.duplicates.push(crate::event::DuplicateEvent {
-                        name,
-                        first: first.type_name,
-                        duplicate: type_name,
-                    });
-                }
-            }
-            None => {
-                events.events.insert(
-                    name,
-                    crate::event::EventRegistration {
-                        type_name,
-                        type_id,
-                        build,
-                    },
-                );
-            }
-        }
+        events.insert(
+            name,
+            crate::event::EventRegistration {
+                type_name,
+                type_id,
+                build,
+            },
+        );
     }
 }

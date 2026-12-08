@@ -38,7 +38,7 @@ pub(crate) struct DuplicateEvent {
 #[derive(Clone, Default)]
 pub struct Events {
     pub(crate) events: BTreeMap<&'static str, EventRegistration>,
-    /// Event types registered more than once in one collection.
+    /// Event types registered more than once under one name.
     ///
     /// The first registration is kept and the conflict is reported by
     /// [`Builder::mount_events`](crate::Builder::mount_events) and by export, so a
@@ -47,14 +47,88 @@ pub struct Events {
 }
 
 impl Events {
+    /// Registers one event, keeping the first type under a name.
+    ///
+    /// A different type under an existing name is recorded in [`duplicates`](Self::duplicates)
+    /// rather than replacing the first; the same type is the same registration and is
+    /// ignored. `collect_events!` and [`merge`](Self::merge) both go through this, so the
+    /// two cannot disagree about a name.
+    pub(crate) fn insert(&mut self, name: &'static str, registration: EventRegistration) {
+        let previous = self
+            .events
+            .get(name)
+            .map(|first| (first.type_id, first.type_name));
+
+        match previous {
+            Some((type_id, _)) if type_id == registration.type_id => {}
+            Some((_, first)) => self.record_duplicate(name, first, registration.type_name),
+            None => {
+                self.events.insert(name, registration);
+            }
+        }
+    }
+
+    /// Records the first conflict under a name, leaving an earlier record intact.
+    fn record_duplicate(
+        &mut self,
+        name: &'static str,
+        first: &'static str,
+        duplicate: &'static str,
+    ) {
+        if !self.duplicates.iter().any(|existing| existing.name == name) {
+            self.duplicates.push(DuplicateEvent {
+                name,
+                first,
+                duplicate,
+            });
+        }
+    }
+
     /// Combines two event collections.
     ///
-    /// If both collections contain the same event name, the event from
-    /// `other` replaces the event in `self`.
+    /// Merging follows the same rules as one `collect_events!` list: the earlier
+    /// registration wins, and a different type under a name already in `self` is recorded
+    /// as a duplicate for [`Builder::mount_events`](crate::Builder::mount_events) and export
+    /// to report. Registering the same type again is a no-op.
+    ///
+    /// `self` is the earlier collection, so its registration is the one kept when the two
+    /// collections use the same name. A duplicate reported by `other` is only carried over
+    /// when its winning type is still the one under that name; otherwise `self` is the
+    /// first type and the reported pair names it instead.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
-        self.events.extend(other.events);
-        self.duplicates.extend(other.duplicates);
+        let Self { events, duplicates } = other;
+
+        for (name, registration) in events {
+            let merged_duplicate = duplicates
+                .iter()
+                .find(|duplicate| duplicate.name == name)
+                .map(|duplicate| duplicate.duplicate);
+
+            let previous = self
+                .events
+                .get(&name)
+                .map(|first| (first.type_id, first.type_name));
+
+            match previous {
+                Some((type_id, first)) if type_id == registration.type_id => {
+                    if let Some(duplicate) = merged_duplicate {
+                        self.record_duplicate(name, first, duplicate);
+                    }
+                }
+                Some((_, first)) => {
+                    self.record_duplicate(name, first, registration.type_name);
+                }
+                None => {
+                    let first = registration.type_name;
+                    self.events.insert(name, registration);
+                    if let Some(duplicate) = merged_duplicate {
+                        self.record_duplicate(name, first, duplicate);
+                    }
+                }
+            }
+        }
+
         self
     }
 }
