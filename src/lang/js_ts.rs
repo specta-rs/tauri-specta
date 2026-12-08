@@ -2892,6 +2892,16 @@ fn render_reference_dt_for_phase(
     cfg: &BuilderConfiguration,
     semantic_types_runtime_types: &Types,
 ) -> Result<String, Error> {
+    // A channel is not a value on the wire: everything it carries is serialized by Rust
+    // and read by the frontend, like an event's listen side. So its payload takes the
+    // serialize phase even on a command argument, whose own value is deserialized by
+    // Rust. Otherwise the payload is typed with its deserialize-only serde shape.
+    let (serde_phase, semantic_type_phase) = if standins.channel_payload(dt).is_some() {
+        (Phase::Serialize, Phase::Deserialize)
+    } else {
+        (serde_phase, semantic_type_phase)
+    };
+
     let dt = specta_serde::select_phase_datatype(dt, exporter.types, serde_phase);
     let dt = apply_semantic_type_for_phase(
         &dt,
