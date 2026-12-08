@@ -189,7 +189,8 @@ pub struct BuilderConfiguration {
     /// Constants whose value could not be serialized, as `(key, error)`.
     ///
     /// `Builder::constant` cannot fail without breaking its builder signature, so a
-    /// serialization failure is deferred and reported when the bindings are exported.
+    /// serialization failure is deferred and reported when the bindings are exported. A
+    /// key appears at most once: setting it again replaces the entry.
     pub(crate) constant_errors: Vec<(Cow<'static, str>, String)>,
     /// Implementation source used for typed frontend error helpers.
     pub typed_error_impl: Cow<'static, str>,
@@ -497,7 +498,9 @@ impl<R: Runtime> Builder<R> {
     /// TypeScript type import, a namespace alias, ...). Keys are never renamed or quoted.
     ///
     /// A value that cannot be serialized to JSON is reported by export as well; the
-    /// builder call itself cannot fail.
+    /// builder call itself cannot fail. Setting the same key again replaces the value and
+    /// any earlier failure for that key, so export only reports a failure that still
+    /// applies.
     ///
     /// # Example
     ///
@@ -508,6 +511,13 @@ impl<R: Runtime> Builder<R> {
     /// ```
     pub fn constant<T: Serialize>(mut self, k: impl Into<Cow<'static, str>>, v: T) -> Self {
         let key = k.into();
+
+        // A later set of a key replaces whatever the earlier one recorded, so export only
+        // ever sees the failure of the value that is actually in the builder.
+        self.cfg
+            .constant_errors
+            .retain(|(existing, _)| *existing != key);
+
         match serde_json::to_value(v) {
             Ok(value) => {
                 self.cfg.constants.insert(key, value);

@@ -86,6 +86,17 @@ fn names(cfg: &BuilderConfiguration) -> BTreeSet<&str> {
         .collect()
 }
 
+#[derive(Debug)]
+struct Unserializable;
+
+impl Serialize for Unserializable {
+    fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+        Err(<S::Error as serde::ser::Error>::custom(
+            "value cannot be serialized",
+        ))
+    }
+}
+
 #[test]
 fn replacing_commands_drops_only_the_old_command_types() {
     let mut explicit = Types::default().register::<SharedPayload>();
@@ -125,6 +136,24 @@ fn replacing_commands_drops_only_the_old_command_types() {
                     names(cfg),
                     BTreeSet::from(["CurrentEvent", "ExplicitSharedPayload", "ExplicitType"])
                 );
+            }),
+            "",
+        )
+        .unwrap();
+}
+
+#[test]
+fn replacing_a_constant_clears_its_earlier_serialization_error() {
+    // The second call sets the same key successfully, so the failure of the first value
+    // no longer describes anything in the builder and must not fail export.
+    let builder = Builder::<MockRuntime>::new()
+        .constant("VALUE", Unserializable)
+        .constant("VALUE", 1);
+
+    builder
+        .export(
+            Inspect(|cfg: &BuilderConfiguration| {
+                assert_eq!(cfg.constants["VALUE"].as_i64(), Some(1));
             }),
             "",
         )
