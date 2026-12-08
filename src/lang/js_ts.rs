@@ -1392,7 +1392,9 @@ fn write_object_literal_field(
                     .filter(|note| !note.is_empty())
                 {
                     out.push(' ');
-                    out.push_str(note);
+                    // The note is user text too, so a `*/` in it would end the comment
+                    // early and leave the rest of the note as invalid code.
+                    write_jsdoc_text(out, note);
                 }
                 out.push('\n');
             }
@@ -3516,6 +3518,10 @@ mod tests {
         Ok(String::new())
     }
 
+    #[deprecated(note = "use `other` */ instead")]
+    #[tauri::command]
+    fn deprecated_note_that_closes_the_comment() {}
+
     #[test]
     fn reserved_runtime_names_use_exported_type_names() {
         let output_dir = std::path::Path::new("target/tests/reserved-runtime-names");
@@ -3838,6 +3844,39 @@ mod tests {
             !ts.contains(r#""plugin:my-plugin|tauri://"#),
             "built-in event names must not be plugin-prefixed:\n{ts}"
         );
+
+        fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
+    }
+
+    #[allow(deprecated)]
+    #[test]
+    fn deprecation_notes_are_escaped_in_both_exports() {
+        let output_dir = std::env::temp_dir().join(format!(
+            "tauri-specta-deprecated-note-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&output_dir).expect("failed to create test output directory");
+
+        let builder = Builder::<tauri::Wry>::new()
+            .commands(collect_commands![deprecated_note_that_closes_the_comment]);
+
+        let ts_path = output_dir.join("bindings.ts");
+        builder
+            .clone()
+            .export(Typescript::default(), &ts_path)
+            .expect("failed to export TypeScript bindings");
+        let js_path = output_dir.join("bindings.js");
+        builder
+            .export(JSDoc::default(), &js_path)
+            .expect("failed to export JSDoc bindings");
+
+        for path in [ts_path, js_path] {
+            let bindings = fs::read_to_string(path).expect("failed to read bindings");
+            assert!(
+                bindings.contains("@deprecated use `other` *\\/ instead"),
+                "the note must not close the doc comment:\n{bindings}"
+            );
+        }
 
         fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
     }
@@ -4360,9 +4399,6 @@ mod tests {
             noted.note = Some("use `other` instead".into());
             let mut blank_note = Deprecated::new();
             blank_note.note = Some("  \n ".into());
-            let mut closing_note = Deprecated::new();
-            closing_note.note = Some("see a /* b */".into());
-
             let cases: Vec<(&str, Vec<Spec>)> = vec![
                 ("no docs", vec![("plain", "", None, "(a: string) => a")]),
                 (
@@ -4397,10 +4433,6 @@ mod tests {
                 (
                     "deprecated over single-line docs",
                     vec![("greet", "A greeting.", Some(noted.clone()), "x")],
-                ),
-                (
-                    "deprecated note closing the comment",
-                    vec![("greet", "", Some(closing_note.clone()), "x")],
                 ),
                 (
                     "keys that are not identifiers",
@@ -4442,6 +4474,18 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// `specta_typescript` writes a deprecation note verbatim, so a note containing
+        /// `*/` ends the comment early and leaves the rest of the note as invalid code.
+        /// The command literal writer escapes it instead.
+        #[test]
+        fn a_deprecation_note_cannot_close_the_comment() {
+            let mut note = Deprecated::new();
+            note.note = Some("see a */ b".into());
+
+            let rendered = via_writer(&[("greet", "", Some(note), "x")]);
+            assert!(rendered.contains("@deprecated see a *\\/ b"), "{rendered}");
         }
     }
     /// The in-place bigint walk replaced `specta_util::Remapper`, so it has to reproduce
