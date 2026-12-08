@@ -4568,10 +4568,14 @@ mod tests {
     /// The `commands`, `events` and `tauriEvents` literals are written by
     /// `write_object_literal_field` rather than being rendered from a synthetic `Struct`, so
     /// these pin that writer to what `specta_typescript` renders for the equivalent struct.
+    ///
+    /// Only the TypeScript rendering is a reference. The JSDoc exporter drops nested field
+    /// comments because its object types live inside a typedef block comment, but these
+    /// literals are code in both exporters, so their field docs are kept.
     mod object_literal_fields {
         use specta::Types;
         use specta::datatype::{Deprecated, Field, Struct};
-        use specta_typescript::{Exporter, JSDoc, Typescript, define, primitives};
+        use specta_typescript::{Exporter, Typescript, define, primitives};
 
         use super::super::write_object_literal_field;
 
@@ -4579,7 +4583,7 @@ mod tests {
         type Spec = (&'static str, &'static str, Option<Deprecated>, &'static str);
 
         /// Render the fields through `specta_typescript`, the way `runtime` used to.
-        fn via_specta(fields: &[Spec], jsdoc: bool) -> String {
+        fn via_specta(fields: &[Spec]) -> String {
             let mut s = Struct::named();
             for (key, docs, deprecated, value) in fields {
                 let mut field = Field::new(define(*value).into());
@@ -4588,11 +4592,7 @@ mod tests {
                 s = s.field(*key, field);
             }
 
-            let exporter: Exporter = if jsdoc {
-                JSDoc::default().into()
-            } else {
-                Typescript::default().into()
-            };
+            let exporter: Exporter = Typescript::default().into();
             primitives::reference(&exporter, &Types::default(), &s.build())
                 .expect("failed to render the reference struct")
         }
@@ -4682,13 +4682,11 @@ mod tests {
             ];
 
             for (label, fields) in &cases {
-                for jsdoc in [false, true] {
-                    assert_eq!(
-                        via_writer(fields),
-                        via_specta(fields, jsdoc),
-                        "field layout differs for {label} (jsdoc: {jsdoc})"
-                    );
-                }
+                assert_eq!(
+                    via_writer(fields),
+                    via_specta(fields),
+                    "field layout differs for {label}"
+                );
             }
         }
 

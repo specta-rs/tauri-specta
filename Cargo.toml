@@ -100,8 +100,8 @@ specta-util = { version = "0.0.15" }
 
 [patch.crates-io]
 # Unreleased specta main, for its export performance work.
-specta = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
-specta-util = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta-macros = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta-serde = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta-util = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }

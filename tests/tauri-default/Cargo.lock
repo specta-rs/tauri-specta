@@ -2381,7 +2381,7 @@ dependencies = [
 [[package]]
 name = "specta"
 version = "2.0.0-rc.28"
-source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
+source = "git+https://github.com/specta-rs/specta?rev=bf03b3a5ebf18172467328f0dbb6aac05fdaeb79#bf03b3a5ebf18172467328f0dbb6aac05fdaeb79"
 dependencies = [
  "rustc_version",
  "specta-macros",
@@ -2390,7 +2390,7 @@ dependencies = [
 [[package]]
 name = "specta-macros"
 version = "2.0.0-rc.28"
-source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
+source = "git+https://github.com/specta-rs/specta?rev=bf03b3a5ebf18172467328f0dbb6aac05fdaeb79#bf03b3a5ebf18172467328f0dbb6aac05fdaeb79"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2400,7 +2400,7 @@ dependencies = [
 [[package]]
 name = "specta-serde"
 version = "0.0.15"
-source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
+source = "git+https://github.com/specta-rs/specta?rev=bf03b3a5ebf18172467328f0dbb6aac05fdaeb79#bf03b3a5ebf18172467328f0dbb6aac05fdaeb79"
 dependencies = [
  "specta",
 ]
@@ -2408,7 +2408,7 @@ dependencies = [
 [[package]]
 name = "specta-typescript"
 version = "0.0.15"
-source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
+source = "git+https://github.com/specta-rs/specta?rev=bf03b3a5ebf18172467328f0dbb6aac05fdaeb79#bf03b3a5ebf18172467328f0dbb6aac05fdaeb79"
 dependencies = [
  "specta",
 ]
