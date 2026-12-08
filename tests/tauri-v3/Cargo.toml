@@ -24,9 +24,9 @@ tauri = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c98
 tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 
-# Unreleased specta main, matching the root workspace's pin so the v2 and v3
+# Unreleased specta, matching the root workspace's pin so the v2 and v3
 # bindings stay byte-identical.
-specta = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-macros = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-serde = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }

@@ -17,9 +17,9 @@ specta-typescript = "0.0.15"
 serde = { version = "1", features = ["derive"] }
 
 [patch.crates-io]
-# Unreleased specta main, matching the root workspace's pin so the v2 and v3
+# Unreleased specta, matching the root workspace's pin so the v2 and v3
 # bindings stay byte-identical.
-specta = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "bf03b3a5ebf18172467328f0dbb6aac05fdaeb79" }
+specta = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-macros = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-serde = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }

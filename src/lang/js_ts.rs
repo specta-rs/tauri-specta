@@ -4588,7 +4588,7 @@ mod tests {
             for (key, docs, deprecated, value) in fields {
                 let mut field = Field::new(define(*value).into());
                 field.docs = (*docs).into();
-                field.deprecated = deprecated.clone();
+                field.deprecated = deprecated.clone().map(Box::new);
                 s = s.field(*key, field);
             }
 
