@@ -642,23 +642,38 @@ pub mod internal {
     }
 
     /// called by `collect_events` to register events to an `Events`
-    #[allow(clippy::panic)]
     pub fn register_event<E: Event>(events: &mut Events) {
-        let type_id = TypeId::of::<E>();
-        let build: fn(&mut Types) -> specta::datatype::Reference =
-            |types| match E::definition(types) {
-                DataType::Reference(r) => r,
-                _ => panic!("Can't register event {} with non-reference type", E::NAME),
-            };
-        let registration = crate::event::EventRegistration {
-            type_name: std::any::type_name::<E>(),
-            type_id,
-            build,
-        };
+        register_event_with(
+            events,
+            E::NAME,
+            std::any::type_name::<E>(),
+            TypeId::of::<E>(),
+            build_event::<E>,
+        );
+    }
 
+    /// Builds an event's type metadata when the bindings are exported.
+    #[allow(clippy::panic)]
+    fn build_event<E: Event>(types: &mut Types) -> specta::datatype::Reference {
+        let definition = E::definition(types);
+        let DataType::Reference(reference) = definition else {
+            panic!("Can't register event {} with non-reference type", E::NAME);
+        };
+        reference
+    }
+
+    /// The part of `register_event` that does not name the event type, so it is
+    /// compiled once instead of once per event.
+    fn register_event_with(
+        events: &mut Events,
+        name: &'static str,
+        type_name: &'static str,
+        type_id: TypeId,
+        build: fn(&mut Types) -> specta::datatype::Reference,
+    ) {
         // Keep the first type and record the conflict. The panic here used to abort
         // builder construction; mount and export report it instead.
-        match events.events.get(E::NAME) {
+        match events.events.get(name) {
             // The same type listed twice resolves to the same name and registration, so
             // it is not a conflict; naming both sides would just report one type twice.
             Some(first) if first.type_id == type_id => {}
@@ -666,17 +681,24 @@ pub mod internal {
                 if !events
                     .duplicates
                     .iter()
-                    .any(|duplicate| duplicate.name == E::NAME)
+                    .any(|duplicate| duplicate.name == name)
                 {
                     events.duplicates.push(crate::event::DuplicateEvent {
-                        name: E::NAME,
+                        name,
                         first: first.type_name,
-                        duplicate: registration.type_name,
+                        duplicate: type_name,
                     });
                 }
             }
             None => {
-                events.events.insert(E::NAME, registration);
+                events.events.insert(
+                    name,
+                    crate::event::EventRegistration {
+                        type_name,
+                        type_id,
+                        build,
+                    },
+                );
             }
         }
     }
