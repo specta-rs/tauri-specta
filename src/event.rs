@@ -158,7 +158,7 @@ macro_rules! make_handler {
 ///     MyEvent("Test".to_string()).emit(&app_handle).ok();
 /// }
 /// ```
-pub trait Event: Type + 'static {
+pub trait Event: Type + Sized + 'static {
     /// The unique name for this event. Derived from the struct's name via the [`Event`](macro@crate::Event) derive macro.
     const NAME: &'static str;
 
@@ -215,7 +215,7 @@ pub trait Event: Type + 'static {
     /// Emits an event to all [targets](EventTarget).
     fn emit<R: Runtime, H: Emitter<R> + Manager<R>>(&self, handle: &H) -> tauri::Result<()>
     where
-        Self: Serialize + Clone,
+        Self: Serialize,
     {
         handle.emit(&EventRegistry::get_event_name::<Self, _>(handle), self)
     }
@@ -227,7 +227,7 @@ pub trait Event: Type + 'static {
         target: I,
     ) -> tauri::Result<()>
     where
-        Self: Serialize + Clone,
+        Self: Serialize,
     {
         handle.emit_to(
             target,
@@ -244,7 +244,7 @@ pub trait Event: Type + 'static {
     ) -> tauri::Result<()>
     where
         F: Fn(&EventTarget) -> bool,
-        Self: Serialize + Clone,
+        Self: Serialize,
     {
         handle.emit_filter(
             &EventRegistry::get_event_name::<Self, _>(handle),

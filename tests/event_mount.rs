@@ -37,6 +37,11 @@ struct Shared(u32);
 #[derive(Clone, Serialize, Type, Event)]
 struct Extra(u32);
 
+/// Tauri serializes the payload itself, so emitting must not require the event to be
+/// `Clone`.
+#[derive(Serialize, Type, Event)]
+struct NotClone(u32);
+
 fn count_deliveries(app: &App<MockRuntime>, name: &'static str) -> Arc<AtomicUsize> {
     let count = Arc::new(AtomicUsize::new(0));
     let listener_count = count.clone();
@@ -44,6 +49,22 @@ fn count_deliveries(app: &App<MockRuntime>, name: &'static str) -> Arc<AtomicUsi
         listener_count.fetch_add(1, Ordering::Relaxed);
     });
     count
+}
+
+#[test]
+fn emitting_does_not_require_clone() {
+    let app = tauri::test::mock_app();
+    let delivered = count_deliveries(&app, "not-clone");
+    Builder::new()
+        .events(collect_events![NotClone])
+        .mount_events(&app)
+        .expect("the event mounts");
+
+    NotClone(1).emit(&app).unwrap();
+    NotClone(2).emit_to(&app, tauri::EventTarget::Any).unwrap();
+    NotClone(3).emit_filter(&app, |_| true).unwrap();
+
+    assert_eq!(delivered.load(Ordering::Relaxed), 3);
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
