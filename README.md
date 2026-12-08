@@ -148,10 +148,9 @@ stable** are excluded until the dependency upper bound is updated.
 
 Semantic mappings are applied to the channel you pass: the generated binding registers
 the transform on the real `Channel`, its id is unchanged, and handlers can be set or
-replaced at any time. A mapping remains attached when the channel is passed to an
-untransformed command, so use a fresh channel when switching payload contracts. A
-frozen or sealed channel still works, but on it the transform only covers the handler
-set before the call. Tauri does not support reusing a channel across command calls.
+replaced like on any Tauri channel. A frozen or sealed channel still works, but on it
+the transform only covers the handler set before the call. As in Tauri, a channel is
+for one command call; create a fresh one rather than reusing it.
 
 ## Development
 

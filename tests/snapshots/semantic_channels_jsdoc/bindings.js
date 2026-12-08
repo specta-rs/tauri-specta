@@ -122,50 +122,25 @@ export const tauriEvents = {
 /* Tauri Specta runtime */
 /**
  * @template T
- * @typedef {{ handler: (value: T) => void; transform: (value: any) => T }} ChannelMapping
- */
-/**
- * @template T
  * @param {Channel<T>} channel
  * @param {(value: any) => T} transform
  * @returns {Channel<T>}
  */
 function __TAURI_MAP_CHANNEL(channel, transform) {
-    const brand = Symbol.for("tauri-specta.channelState");
-    const accessor = /** @type {{ [key: symbol]: ChannelMapping<T> } | undefined} */ (
-        Object.getOwnPropertyDescriptor(channel, "onmessage")?.get
-    );
-    const current = channel.onmessage;
-    const previous = current
-        ? /** @type {{ [key: symbol]: ChannelMapping<T> }} */ (/** @type {unknown} */ (current))[brand]
-        : undefined;
-    if (accessor?.[brand]) {
-        // The accessor carries the state, and a frozen channel can't replace it, so
-        // update in place. Registering again replaces the transform, not the handler.
-        accessor[brand].transform = transform;
-        return channel;
-    }
-    // Reuse the handler from an earlier fallback registration rather than wrapping
-    // the wrapper it installed.
-    const handler = previous ? previous.handler : current;
-    /** @type {ChannelMapping<T>} */
-    const state = { handler, transform };
-    const wrapper = (/** @type {any} */ value) => state.handler.call(channel, state.transform(value));
-    Object.defineProperty(wrapper, brand, { value: state });
+    const handler = channel.onmessage;
     if (!Object.isExtensible(channel)) {
         // A frozen or sealed channel can't take the accessor below. Tauri's `onmessage`
         // setter still works on it (it writes a private field), so wrap the current handler.
-        channel.onmessage = wrapper;
+        channel.onmessage = (value) => handler.call(channel, transform(value));
         return channel;
     }
-    // Drop any own accessor so this assignment writes Tauri's own handler slot;
-    // `current` above already holds the handler it returned.
-    Reflect.deleteProperty(channel, "onmessage");
-    channel.onmessage = wrapper;
-    const get = () => state.handler;
-    const set = (/** @type {(value: T) => void} */ handler) => { state.handler = handler; };
-    Object.defineProperty(get, brand, { value: state });
-    Object.defineProperty(channel, "onmessage", { configurable: true, get, set });
+    const state = { handler, transform };
+    channel.onmessage = (value) => state.handler.call(channel, state.transform(value));
+    Object.defineProperty(channel, "onmessage", {
+        configurable: true,
+        get: () => state.handler,
+        set: (/** @type {(value: T) => void} */ handler) => { state.handler = handler; },
+    });
     return channel;
 }
 

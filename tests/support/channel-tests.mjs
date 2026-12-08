@@ -38,53 +38,32 @@ export function channelTests({ Channel, mockIPC, clearMocks }, ts, js) {
       assert.equal(window.__TAURI_INTERNALS__.callbacks.size, 0);
     });
 
-    test(`${name} semantic channels allow late handlers and remapping without stacking`, async () => {
+    test(`${name} semantic channels allow a handler to be set after the call`, async () => {
       mockIPC(() => {});
-      const OriginalURL = globalThis.URL;
-      let transforms = 0;
-      globalThis.URL = class extends OriginalURL {
-        constructor(value) { super(value); transforms++; }
-      };
-      try {
-        const channel = new Channel();
-        await api.commands.streamUrls(channel);
-        const values = [];
-        const handler = (payload) => values.push(payload.url);
-        channel.onmessage = handler;
-        assert.equal(channel.onmessage, handler);
-        await api.commands.streamUrls(channel);
-        // A different generated module must also replace, not stack, transforms.
-        await (api === ts ? js : ts).commands.streamUrls(channel);
-        window.__TAURI_INTERNALS__.callbacks.get(channel.id)({
-          index: 0, message: { url: "https://example.com/" },
-        });
-        assert.equal(transforms, 1);
-        assert.equal(values[0].hostname, "example.com");
-        assert.equal(window.__TAURI_INTERNALS__.callbacks.size, 1);
-      } finally {
-        globalThis.URL = OriginalURL;
-      }
+      const channel = new Channel();
+      await api.commands.streamUrls(channel);
+      const values = [];
+      const handler = (payload) => values.push(payload.url);
+      channel.onmessage = handler;
+      assert.equal(channel.onmessage, handler);
+      send(channel, { url: "https://example.com/" }, 0);
+      assert.ok(values[0] instanceof URL);
+      assert.equal(values[0].hostname, "example.com");
+      assert.equal(window.__TAURI_INTERNALS__.callbacks.size, 1);
     });
 
-    test(`${name} mapped channels retain their mapping; plain contracts need a fresh channel`, async () => {
-      mockIPC(() => {});
+    test(`${name} plain channels are passed through untouched`, async () => {
+      let sent;
+      mockIPC((_command, args) => { sent = args.channel; });
       const values = [];
-      const mapped = new Channel((value) => values.push(value.url));
-      await api.commands.streamUrls(mapped);
-      // Deliberately mixing contracts demonstrates the documented restriction:
-      // a plain command does not reset the mapping on an existing channel.
-      await api.commands.plainUrls(mapped);
-      window.__TAURI_INTERNALS__.callbacks.get(mapped.id)({
-        index: 0, message: { url: "https://example.com/" },
-      });
-      assert.ok(values[0] instanceof URL);
-
-      const fresh = new Channel((value) => values.push(value.url));
-      await api.commands.plainUrls(fresh);
-      window.__TAURI_INTERNALS__.callbacks.get(fresh.id)({
-        index: 0, message: { url: "https://example.com/" },
-      });
-      assert.equal(values[1], "https://example.com/");
+      const handler = (value) => values.push(value.url);
+      const channel = new Channel(handler);
+      await api.commands.plainUrls(channel);
+      assert.equal(sent, channel);
+      assert.equal(channel.onmessage, handler);
+      assert.equal(Object.getOwnPropertyDescriptor(channel, "onmessage"), undefined);
+      send(channel, { url: "https://example.com/" }, 0);
+      assert.deepEqual(values, ["https://example.com/"]);
     });
 
     test(`${name} channels keep their identity, id, and user handler`, async () => {
@@ -220,59 +199,6 @@ export function channelTests({ Channel, mockIPC, clearMocks }, ts, js) {
       channel.onmessage = (payload) => values.push(payload.url);
       send(channel, { url: "https://example.com/" }, 0);
       assert.deepEqual(values, ["https://example.com/"]);
-    });
-
-    test(`${name} registering again on a frozen channel replaces the transform`, async () => {
-      mockIPC(() => {});
-      const OriginalURL = globalThis.URL;
-      let transforms = 0;
-      globalThis.URL = class extends OriginalURL {
-        constructor(value) { super(value); transforms += 1; }
-      };
-      try {
-        const values = [];
-        const handler = (payload) => values.push(payload.url);
-        const channel = new Channel(handler);
-        await api.commands.streamUrls(channel);
-        Object.freeze(channel);
-        // Same module, then the other generated module. Both must find the accessor
-        // installed before the freeze and update it, not nest another wrapper.
-        await api.commands.streamUrls(channel);
-        await (api === ts ? js : ts).commands.streamUrls(channel);
-        assert.equal(channel.onmessage, handler);
-        send(channel, { url: "https://example.com/" }, 0);
-        assert.equal(transforms, 1);
-        assert.equal(values.length, 1);
-        assert.ok(values[0] instanceof URL);
-      } finally {
-        globalThis.URL = OriginalURL;
-      }
-    });
-
-    test(`${name} registering twice on an already frozen channel replaces the transform`, async () => {
-      mockIPC(() => {});
-      const OriginalURL = globalThis.URL;
-      let transforms = 0;
-      globalThis.URL = class extends OriginalURL {
-        constructor(value) { super(value); transforms += 1; }
-      };
-      try {
-        const values = [];
-        const handler = (payload) => values.push(payload.url);
-        const channel = new Channel(handler);
-        Object.freeze(channel);
-        // The fallback registers a wrapper instead of an accessor; both modules must
-        // recognise that wrapper and reuse its handler rather than wrapping it again.
-        await api.commands.streamUrls(channel);
-        await api.commands.streamUrls(channel);
-        await (api === ts ? js : ts).commands.streamUrls(channel);
-        send(channel, { url: "https://example.com/" }, 0);
-        assert.equal(transforms, 1);
-        assert.equal(values.length, 1);
-        assert.ok(values[0] instanceof URL);
-      } finally {
-        globalThis.URL = OriginalURL;
-      }
     });
   }
 }

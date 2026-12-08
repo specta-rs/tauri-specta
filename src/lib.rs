@@ -321,13 +321,11 @@
 //! the generated binding applies the payload transform to every message the channel
 //! receives. It registers the transform on the channel you pass, using the published
 //! `onmessage` getter/setter, and leaves both the channel and the channel id Tauri
-//! addresses unchanged. You can set or replace `onmessage` at any time, and
+//! addresses unchanged. Handlers can be set or replaced like on any Tauri channel, and
 //! `channel.onmessage` returns the handler you assigned.
 //!
-//! A channel carries one transform. It stays attached if the channel is later passed to
-//! a command whose payload has **no transform**, and the last command to register one
-//! wins, so give each payload shape its own channel. A channel also belongs to one
-//! command call: create a fresh one for each call rather than reusing it.
+//! As in Tauri, a channel is for one command call: create a fresh channel for each
+//! call rather than reusing it.
 //!
 //! A frozen or sealed channel still works. It has no room for the accessor the binding
 //! normally installs, so the transform wraps the handler the channel already had. On
