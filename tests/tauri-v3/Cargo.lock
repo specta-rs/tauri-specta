@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1429,12 +1423,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paste"
-version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2015,10 +2003,8 @@ dependencies = [
 [[package]]
 name = "specta"
 version = "2.0.0-rc.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fa60a95f1bed059a9e9b1f4052dfa8fee47813c429223c8590b338f719ac12e"
+source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
 dependencies = [
- "paste",
  "rustc_version",
  "specta-macros",
 ]
@@ -2026,10 +2012,8 @@ dependencies = [
 [[package]]
 name = "specta-macros"
 version = "2.0.0-rc.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eeb2926ce0ef69a996fb8ad805c39936d47b6f02b327eca79cb207645ac8686"
+source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
 dependencies = [
- "Inflector",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -2038,8 +2022,7 @@ dependencies = [
 [[package]]
 name = "specta-serde"
 version = "0.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69fbb7f8846160cc2924352f5a3b199281742ea335b6b4328d886a44d398e417"
+source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
 dependencies = [
  "specta",
 ]
@@ -2047,8 +2030,7 @@ dependencies = [
 [[package]]
 name = "specta-typescript"
 version = "0.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b96519dc9b060d66e50b55ab10fb550bbf56c7576b9c9cca467d580a53cd473d"
+source = "git+https://github.com/specta-rs/specta?rev=2ed48b44a774b86ef2770058120d6c2ac82694d8#2ed48b44a774b86ef2770058120d6c2ac82694d8"
 dependencies = [
  "specta",
 ]

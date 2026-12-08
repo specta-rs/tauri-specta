@@ -23,3 +23,10 @@ serde_json = "1"
 tauri = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
+
+# Unreleased specta main, matching the root workspace's pin so the v2 and v3
+# bindings stay byte-identical.
+specta = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-macros = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-serde = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
+specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "2ed48b44a774b86ef2770058120d6c2ac82694d8" }
