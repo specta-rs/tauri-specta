@@ -2010,8 +2010,16 @@ impl Format for SpectaFormat {
             });
         }
 
+        // The phase pass rewrites an inline reference by selecting a phase wrapper out of
+        // its payload, and clones the payload to do it. A payload built only from
+        // primitives (the inlined `String`, `Vec<T>` and `HashMap<K, V>` definitions)
+        // cannot hold a wrapper, so the pass would return it unchanged. Skipping it for
+        // those keeps the clone and the comparison that follows off the hot path; the
+        // bigint remap below still applies.
         let dt = if self.disable_serde_phases {
             specta_serde::Format.map_type(types, dt)?
+        } else if is_inlined_serde_inert(dt) {
+            Cow::Borrowed(dt)
         } else {
             specta_serde::PhasesFormat.map_type(types, dt)?
         };
@@ -2229,6 +2237,20 @@ fn is_serde_inert(dt: &DataType) -> bool {
         DataType::Struct(_) | DataType::Enum(_) | DataType::Generic(_) | DataType::Reference(_) => {
             false
         }
+    }
+}
+
+/// Whether `dt` is an inline reference whose payload serde cannot rewrite.
+///
+/// The phase pass exists for a payload that holds a phase wrapper, so an inline payload
+/// made only of primitives and containers of primitives has nothing for it to select.
+fn is_inlined_serde_inert(dt: &DataType) -> bool {
+    match dt {
+        DataType::Reference(Reference::Named(reference)) => match &reference.inner {
+            NamedReferenceType::Inline { dt, .. } => is_serde_inert(dt),
+            NamedReferenceType::Reference { .. } | NamedReferenceType::Recursive(_) => false,
+        },
+        _ => false,
     }
 }
 
