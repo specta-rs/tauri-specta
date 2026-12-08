@@ -7,8 +7,11 @@ use heck::ToKebabCase;
 use proc_macro2::Span;
 use quote::{quote, quote_spanned};
 use syn::{
-    DeriveInput, Generics, Ident, LitStr, Path, PathArguments, Token, ext::IdentExt,
-    parse_macro_input, parse_quote, punctuated::Punctuated,
+    Attribute, DeriveInput, Generics, Ident, LitStr, Path, PathArguments, Token,
+    ext::IdentExt,
+    parse::{Parse, ParseStream},
+    parse_macro_input, parse_quote,
+    punctuated::Punctuated,
 };
 
 use darling::FromDeriveInput;
@@ -24,20 +27,35 @@ use darling::FromDeriveInput;
 ///
 /// A `#[deprecated]` command is referenced by value to infer its signature, which the
 /// `deprecated` lint reports at the call site. Add `#[allow(deprecated)]` where you call
-/// this macro if your crate denies that lint.
+/// this macro, or on the command entry, if your crate denies that lint.
+///
+/// Each entry accepts outer attributes, which are applied to both the Tauri handler and
+/// the metadata collection. That is how a command is compiled only on some platforms:
+///
+/// ```rust,ignore
+/// collect_commands![
+///     greet,
+///     #[cfg(desktop)]
+///     tray_menu,
+/// ]
+/// ```
 #[proc_macro]
 pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let commands = parse_macro_input!(input with Punctuated::<Path, Token![,]>::parse_terminated);
+    let commands =
+        parse_macro_input!(input with Punctuated::<CommandEntry, Token![,]>::parse_terminated);
 
     // Keep collector locals separate from unqualified command paths at the call site.
     let types = Ident::new("types", Span::mixed_site());
     let collected = Ident::new("collected", Span::mixed_site());
     let mut handlers = Vec::new();
     let mut inferences = Vec::new();
-    // The count is known here, so `CollectedCommands` can size its vector exactly.
+    // An upper bound: an attribute can disable an entry in both places, which leaves the
+    // vector short rather than growing it while the commands are pushed.
     let command_count = commands.len();
 
-    for command in &commands {
+    for entry in &commands {
+        let command = &entry.path;
+        let attrs = &entry.attrs;
         let stripped = strip_path_generics(command);
         let accessor = command
             .segments
@@ -45,7 +63,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             .map(|segment| segment.ident.unraw().to_string())
             .unwrap_or_default();
 
-        handlers.push(quote!(#stripped));
+        handlers.push(quote!(#(#attrs)* #stripped));
         let span = command
             .segments
             .last()
@@ -59,6 +77,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             )
         };
         inferences.push(quote! {
+            #(#attrs)*
             #collected.commands.push(#call);
         });
     }
@@ -76,6 +95,21 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         )
     }
     .into()
+}
+
+/// One command entry: optional outer attributes and the command's path.
+struct CommandEntry {
+    attrs: Vec<Attribute>,
+    path: Path,
+}
+
+impl Parse for CommandEntry {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Self {
+            attrs: input.call(Attribute::parse_outer)?,
+            path: input.parse()?,
+        })
+    }
 }
 
 /// Remove `::<...>` so the path can be passed to Tauri's handler and metadata macros,

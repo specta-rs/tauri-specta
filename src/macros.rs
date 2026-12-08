@@ -42,6 +42,19 @@
 /// rather than panicking while the collection is built. The first registration is kept;
 /// give one of them a different name with `#[tauri_specta(event_name = "...")]`.
 ///
+/// # Attributes
+///
+/// Each entry accepts outer attributes, so an event can be compiled only on some
+/// platforms:
+///
+/// ```rust,ignore
+/// collect_events![
+///     AppEvent,
+///     #[cfg(mobile)]
+///     MobileEvent,
+/// ]
+/// ```
+///
 /// # Invalid event names
 ///
 /// Tauri only allows alphanumeric characters, `-`, `/`, `:` and `_` in an event
@@ -59,9 +72,9 @@
 ///
 #[macro_export]
 macro_rules! collect_events {
-    ($($event:path),* $(,)?) => {{
+    ($($(#[$attr:meta])* $event:path),* $(,)?) => {{
         let mut events: $crate::Events = ::core::default::Default::default();
-        $($crate::internal::register_event::<$event>(&mut events);)*
+        $($(#[$attr])* $crate::internal::register_event::<$event>(&mut events);)*
         events
     }};
 }

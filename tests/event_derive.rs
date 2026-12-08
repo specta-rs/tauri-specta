@@ -52,6 +52,45 @@ fn tauri_valid_event_names_are_accepted() {
     assert_eq!(TauriValidEvent::NAME, "héllo/wörld:ok-name_1");
 }
 
+#[derive(Clone, serde::Serialize, Type, Event)]
+struct GatedAlways(u32);
+
+#[derive(Clone, serde::Serialize, Type, Event)]
+struct GatedNever(u32);
+
+/// Each entry's attributes must reach `register_event`, so the collection only contains
+/// the events compiled for this platform.
+#[test]
+fn attributes_gate_collected_events() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let app = tauri::test::mock_app();
+    Builder::new()
+        .events(collect_events![
+            #[cfg(all())]
+            GatedAlways,
+            #[cfg(any())]
+            GatedNever,
+        ])
+        .mount_events(&app)
+        .expect("only the live entry is collected");
+
+    GatedAlways(1)
+        .emit(&app)
+        .expect("the live event is mounted");
+    let missing = catch_unwind(AssertUnwindSafe(|| GatedNever(1).emit(&app)))
+        .expect_err("the gated event must not be mounted");
+    let message = missing
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| missing.downcast_ref::<&str>().copied())
+        .expect("panic payload is a string");
+    assert!(
+        message.contains("Event gated-never not found in registry"),
+        "{message}"
+    );
+}
+
 #[test]
 fn generic_event_derives_without_explicit_bounds() {
     let _ =
