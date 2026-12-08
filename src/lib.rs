@@ -633,9 +633,7 @@ pub mod internal {
 
     pub use specta::Type;
 
-    pub use crate::commands::{
-        CommandCollector, CommandSignature, CommandTypeCollector, InvokeHandler,
-    };
+    pub use crate::commands::{CommandSignature, CommandTypeCollector, InvokeHandler};
 
     /// Called by `collect_commands!` to construct `Commands`.
     pub fn command<R: Runtime, F, T>(f: F, types: T) -> Commands<R>

@@ -134,74 +134,6 @@ pub(crate) fn duplicate_command_name(commands: &[Command]) -> Option<&str> {
     None
 }
 
-/// A `Type::definition` function, whose address identifies identical definitions.
-type DefinitionFn = fn(&mut Types) -> DataType;
-
-/// One definition memoised for the rest of a collection.
-type CachedDefinition = (DefinitionFn, DataType);
-
-/// Resolves the argument and result types of one command collection.
-///
-/// Commands in a collection routinely share argument and result types, and
-/// `Type::definition` builds and registers a fresh [`DataType`] every time it runs.
-/// Resolve each definition once and hand out clones instead.
-///
-/// The memo is keyed by the address of the definition function rather than a type:
-/// identical addresses mean identical code, so identical results, and it avoids
-/// `TypeId`'s `'static` bound, which borrowed argument types such as `&str` do not meet.
-/// Two monomorphisations that produce different code simply get different entries.
-pub struct CommandCollector<'a> {
-    types: &'a mut Types,
-    definitions: Vec<CachedDefinition>,
-    resolved: usize,
-}
-
-/// Definitions resolved before the memo starts.
-///
-/// A collection with a handful of commands repeats too few definitions to pay for the
-/// cache, and the cache itself allocates, so the small case runs without one.
-const MEMO_AFTER: usize = 32;
-
-impl<'a> CommandCollector<'a> {
-    /// Start a collection that registers its types in `types`.
-    pub fn new(types: &'a mut Types) -> Self {
-        Self {
-            types,
-            definitions: Vec::new(),
-            resolved: 0,
-        }
-    }
-
-    /// The registry the collection is registering into.
-    pub fn types(&self) -> &Types {
-        self.types
-    }
-
-    /// Resolve `T`'s definition, reusing an identical one from earlier in the collection.
-    ///
-    /// The compiler warns that equal function pointers need not mean the same function. Here
-    /// that is the point: identical code produces identical definitions, and a type that
-    /// happens to get a distinct pointer for the same code only misses the cache.
-    #[allow(unpredictable_function_pointer_comparisons)]
-    fn definition<T: Type>(&mut self) -> DataType {
-        let definition: DefinitionFn = T::definition;
-        if self.resolved >= MEMO_AFTER
-            && let Some((_, cached)) = self
-                .definitions
-                .iter()
-                .find(|(cached, _)| *cached == definition)
-        {
-            return cached.clone();
-        }
-        let resolved = definition(self.types);
-        self.resolved += 1;
-        if self.resolved >= MEMO_AFTER {
-            self.definitions.push((definition, resolved.clone()));
-        }
-        resolved
-    }
-}
-
 /// A Tauri command whose frontend types are inferred from its Rust signature.
 ///
 /// Implemented for function references that Tauri's `#[tauri::command]` macro accepts,
@@ -231,7 +163,7 @@ pub trait CommandSignature<TMarker> {
         self,
         metadata: tauri::ipc::CommandMetadata,
         accessor: &'static str,
-        collector: &mut CommandCollector<'_>,
+        types: &mut Types,
     ) -> Command
     where
         Self::Args: CommandArguments<Self::ArgMarkers>,
@@ -249,12 +181,9 @@ pub trait CommandArguments<TMarker> {
     /// Resolve every argument in declaration order, returning the ones the frontend sends.
     ///
     /// `names` holds Tauri's IPC key for each argument, injected ones included, so it is
-    /// zipped positionally. Every argument is still visited in declaration order, so the
-    /// collected `Types` keeps the first-occurrence order of the command signature.
-    fn push_arguments(
-        names: &'static [&'static str],
-        collector: &mut CommandCollector<'_>,
-    ) -> Vec<CommandArg>;
+    /// zipped positionally. Types are still resolved for every argument, in declaration
+    /// order, so the collected `Types` stays identical to the command signature order.
+    fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg>;
 }
 
 /// A single command argument.
@@ -267,7 +196,7 @@ pub trait CommandArguments<TMarker> {
 )]
 pub trait CommandArgument<TMarker> {
     /// `None` when Tauri injects the argument rather than sending it from the frontend.
-    fn to_datatype(collector: &mut CommandCollector<'_>) -> Option<DataType>;
+    fn to_datatype(types: &mut Types) -> Option<DataType>;
 }
 
 /// Marker for arguments the frontend sends.
@@ -275,8 +204,8 @@ pub trait CommandArgument<TMarker> {
 pub enum SpectaArgumentMarker {}
 
 impl<T: Type> CommandArgument<SpectaArgumentMarker> for T {
-    fn to_datatype(collector: &mut CommandCollector<'_>) -> Option<DataType> {
-        Some(collector.definition::<T>())
+    fn to_datatype(types: &mut Types) -> Option<DataType> {
+        Some(T::definition(types))
     }
 }
 
@@ -285,43 +214,43 @@ impl<T: Type> CommandArgument<SpectaArgumentMarker> for T {
 pub enum InjectedArgumentMarker {}
 
 impl<T: Send + Sync + 'static> CommandArgument<InjectedArgumentMarker> for tauri::State<'_, T> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<R: Runtime> CommandArgument<InjectedArgumentMarker> for tauri::AppHandle<R> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<R: Runtime> CommandArgument<InjectedArgumentMarker> for tauri::Window<R> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<R: Runtime> CommandArgument<InjectedArgumentMarker> for tauri::Webview<R> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<R: Runtime> CommandArgument<InjectedArgumentMarker> for tauri::WebviewWindow<R> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<T: ScopeObject> CommandArgument<InjectedArgumentMarker> for CommandScope<T> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
 
 impl<T: ScopeObject> CommandArgument<InjectedArgumentMarker> for GlobalScope<T> {
-    fn to_datatype(_: &mut CommandCollector<'_>) -> Option<DataType> {
+    fn to_datatype(_: &mut Types) -> Option<DataType> {
         None
     }
 }
@@ -343,7 +272,7 @@ impl<T: ScopeObject> CommandArgument<InjectedArgumentMarker> for GlobalScope<T> 
 )]
 pub trait CommandResult<TMarker> {
     /// `None` for a result that is not sent to the frontend (a top-level unit).
-    fn to_datatype(collector: &mut CommandCollector<'_>) -> Option<DataType>;
+    fn to_datatype(types: &mut Types) -> Option<DataType>;
 }
 
 /// Marker for a synchronous result.
@@ -351,8 +280,8 @@ pub trait CommandResult<TMarker> {
 pub enum SpectaResultMarker {}
 
 impl<T: Type> CommandResult<SpectaResultMarker> for T {
-    fn to_datatype(collector: &mut CommandCollector<'_>) -> Option<DataType> {
-        top_level_unit_as_void(collector.definition::<T>())
+    fn to_datatype(types: &mut Types) -> Option<DataType> {
+        top_level_unit_as_void(T::definition(types))
     }
 }
 
@@ -369,8 +298,8 @@ where
     F: Future,
     F::Output: Type,
 {
-    fn to_datatype(collector: &mut CommandCollector<'_>) -> Option<DataType> {
-        top_level_unit_as_void(collector.definition::<F::Output>())
+    fn to_datatype(types: &mut Types) -> Option<DataType> {
+        top_level_unit_as_void(F::Output::definition(types))
     }
 }
 
@@ -437,10 +366,7 @@ fn command_from_parts(
 macro_rules! impl_command_signature {
     () => {
         impl CommandArguments<()> for () {
-            fn push_arguments(
-                _: &'static [&'static str],
-                _: &mut CommandCollector<'_>,
-            ) -> Vec<CommandArg> {
+            fn push_arguments(_: &'static [&'static str], _: &mut Types) -> Vec<CommandArg> {
                 // A unit signature has no arguments, so the empty vector never allocates.
                 Vec::new()
             }
@@ -459,15 +385,15 @@ macro_rules! impl_command_signature {
                 self,
                 metadata: tauri::ipc::CommandMetadata,
                 accessor: &'static str,
-                collector: &mut CommandCollector<'_>,
+                types: &mut Types,
             ) -> Command
             where
                 Self::Args: CommandArguments<Self::ArgMarkers>,
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                let args = Self::Args::push_arguments(metadata.arguments, collector);
-                let result = Self::Result::to_datatype(collector);
+                let args = Self::Args::push_arguments(metadata.arguments, types);
+                let result = Self::Result::to_datatype(types);
                 command_from_parts(metadata, accessor, args, result)
             }
         }
@@ -477,18 +403,15 @@ macro_rules! impl_command_signature {
         where
             $($ty: CommandArgument<$marker>,)+
         {
-            fn push_arguments(
-                names: &'static [&'static str],
-                collector: &mut CommandCollector<'_>,
-            ) -> Vec<CommandArg> {
+            fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg> {
                 let mut names = names.iter().copied();
                 let mut args = Vec::with_capacity(names.len());
                 $(
                     // Resolving registers the type, so every argument is resolved even if
                     // `names` runs out; only the arguments Tauri names can be pushed.
-                    let ty = $ty::to_datatype(collector);
+                    let ty = $ty::to_datatype(types);
                     if let Some(name) = names.next() {
-                        push_argument(&mut args, name, ty, collector.types());
+                        push_argument(&mut args, name, ty, types);
                     }
                 )+
                 // A skipped injected or wildcard argument leaves the reservation short.
@@ -512,15 +435,15 @@ macro_rules! impl_command_signature {
                 self,
                 metadata: tauri::ipc::CommandMetadata,
                 accessor: &'static str,
-                collector: &mut CommandCollector<'_>,
+                types: &mut Types,
             ) -> Command
             where
                 Self::Args: CommandArguments<Self::ArgMarkers>,
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                let args = Self::Args::push_arguments(metadata.arguments, collector);
-                let result = Self::Result::to_datatype(collector);
+                let args = Self::Args::push_arguments(metadata.arguments, types);
+                let result = Self::Result::to_datatype(types);
                 command_from_parts(metadata, accessor, args, result)
             }
         }
@@ -544,51 +467,3 @@ impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, 
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15);
 impl_command_signature!(T1: M1, T2: M2, T3: M3, T4: M4, T5: M5, T6: M6, T7: M7, T8: M8, T9: M9, T10: M10, T11: M11, T12: M12, T13: M13, T14: M14, T15: M15, T16: M16);
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use specta::datatype::Primitive;
-
-    use super::*;
-
-    static DEFINITIONS: AtomicUsize = AtomicUsize::new(0);
-
-    struct Counted;
-
-    impl Type for Counted {
-        fn definition(_: &mut Types) -> DataType {
-            DEFINITIONS.fetch_add(1, Ordering::Relaxed);
-            DataType::Primitive(Primitive::i32)
-        }
-    }
-
-    struct Other;
-
-    impl Type for Other {
-        fn definition(_: &mut Types) -> DataType {
-            DataType::Primitive(Primitive::u32)
-        }
-    }
-
-    #[test]
-    fn memo_reuses_an_identical_definition() {
-        DEFINITIONS.store(0, Ordering::Relaxed);
-        let mut types = Types::default();
-        // Start past the warm-up: the memo is deliberately off for small collections.
-        let mut collector = CommandCollector {
-            types: &mut types,
-            definitions: Vec::new(),
-            resolved: MEMO_AFTER,
-        };
-
-        let first = collector.definition::<Counted>();
-        let second = collector.definition::<Counted>();
-        let other = collector.definition::<Other>();
-
-        assert_eq!(first, second);
-        assert_eq!(other, DataType::Primitive(Primitive::u32));
-        assert_eq!(DEFINITIONS.load(Ordering::Relaxed), 1);
-    }
-}
