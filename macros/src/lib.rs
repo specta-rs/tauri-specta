@@ -45,6 +45,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
     // Keep collector locals separate from unqualified command paths at the call site.
     let types = Ident::new("types", Span::mixed_site());
     let collected = Ident::new("collected", Span::mixed_site());
+    let collector = Ident::new("collector", Span::mixed_site());
     let mut handlers = Vec::new();
     let mut inferences = Vec::new();
     // An upper bound: an attribute can disable an entry in both places, which leaves the
@@ -71,7 +72,7 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
                 #command,
                 ::tauri::command_metadata!(#stripped),
                 #accessor,
-                #types,
+                &mut #collector,
             )
         };
         inferences.push(quote! {
@@ -86,6 +87,8 @@ pub fn collect_commands(input: proc_macro::TokenStream) -> proc_macro::TokenStre
             |#[allow(unused_variables)] #types: &mut ::specta::Types| {
                 #[allow(unused_mut)]
                 let mut #collected = ::std::vec::Vec::with_capacity(#command_count);
+                #[allow(unused_mut)]
+                let mut #collector = ::tauri_specta::internal::CommandCollector::new(#types);
                 #(#inferences)*
                 #collected
             },
