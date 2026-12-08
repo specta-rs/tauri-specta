@@ -2061,6 +2061,17 @@ impl Format for SpectaFormat {
             _ => dt,
         })
     }
+
+    /// `map_types` finishes every declaration: both serde passes do, and the
+    /// stand-in removal and bigint cast above cover every declaration too. The
+    /// per-node walk would only repeat the serde rewrite on each field.
+    fn map_types_formats_declarations(&self) -> bool {
+        if self.disable_serde_phases {
+            specta_serde::Format.map_types_formats_declarations()
+        } else {
+            specta_serde::PhasesFormat.map_types_formats_declarations()
+        }
+    }
 }
 
 /// The definitions the BigInt-style integers are matched against and replaced with.
@@ -4588,7 +4599,7 @@ mod tests {
             for (key, docs, deprecated, value) in fields {
                 let mut field = Field::new(define(*value).into());
                 field.docs = (*docs).into();
-                field.deprecated = deprecated.clone();
+                field.deprecated = deprecated.clone().map(Box::new);
                 s = s.field(*key, field);
             }
 
