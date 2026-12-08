@@ -180,6 +180,21 @@ fn the_same_name_may_be_used_in_a_different_namespace() {
     assert_eq!(delivered.load(Ordering::Relaxed), 1);
 }
 
+#[test]
+fn collecting_the_same_type_twice_is_harmless() {
+    // Concatenating event lists can repeat an entry. One Rust type cannot conflict with
+    // itself, so this must register once and mount instead of reporting a duplicate.
+    let app = tauri::test::mock_app();
+    let builder = Builder::new().events(collect_events![Shared, Shared]);
+    builder
+        .mount_events(&app)
+        .expect("a repeated entry is the same registration");
+
+    let delivered = count_deliveries(&app, "shared");
+    Shared(1).emit(&app).unwrap();
+    assert_eq!(delivered.load(Ordering::Relaxed), 1);
+}
+
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "duplicate-name")]
 struct DuplicateA(u32);

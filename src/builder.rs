@@ -152,7 +152,12 @@ impl TypeRegistration {
                 cfg.events = events
                     .events
                     .iter()
-                    .map(|(name, registration)| (*name, (registration.build)(&mut cfg.types)))
+                    .map(|(name, registration)| {
+                        (
+                            *name,
+                            (registration.type_id, (registration.build)(&mut cfg.types)),
+                        )
+                    })
                     .collect();
                 cfg.duplicate_events.clone_from(&events.duplicates);
             }

@@ -15,8 +15,10 @@ use crate::name::resolve_tauri_event_name;
 pub(crate) struct EventRegistration {
     /// The Rust type's `type_name`, used to make duplicate errors actionable.
     pub(crate) type_name: &'static str,
-    /// Builds the event's type metadata and returns its `TypeId`.
-    pub(crate) build: fn(&mut Types) -> (TypeId, Reference),
+    /// The Rust type's `TypeId`, which keys the mounted registry.
+    pub(crate) type_id: TypeId,
+    /// Builds the event's type metadata.
+    pub(crate) build: fn(&mut Types) -> Reference,
 }
 
 /// One event type that was registered under a name another type already used.

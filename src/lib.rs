@@ -658,23 +658,24 @@ pub mod internal {
     /// called by `collect_events` to register events to an `Events`
     #[allow(clippy::panic)]
     pub fn register_event<E: Event>(events: &mut Events) {
-        let build: fn(&mut Types) -> (TypeId, specta::datatype::Reference) = |types| {
-            (
-                TypeId::of::<E>(),
-                match E::definition(types) {
-                    DataType::Reference(r) => r,
-                    _ => panic!("Can't register event {} with non-reference type", E::NAME),
-                },
-            )
-        };
+        let type_id = TypeId::of::<E>();
+        let build: fn(&mut Types) -> specta::datatype::Reference =
+            |types| match E::definition(types) {
+                DataType::Reference(r) => r,
+                _ => panic!("Can't register event {} with non-reference type", E::NAME),
+            };
         let registration = crate::event::EventRegistration {
             type_name: std::any::type_name::<E>(),
+            type_id,
             build,
         };
 
         // Keep the first type and record the conflict. The panic here used to abort
         // builder construction; mount and export report it instead.
         match events.events.get(E::NAME) {
+            // The same type listed twice resolves to the same name and registration, so
+            // it is not a conflict; naming both sides would just report one type twice.
+            Some(first) if first.type_id == type_id => {}
             Some(first) => {
                 if !events
                     .duplicates
