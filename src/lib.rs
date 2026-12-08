@@ -13,9 +13,9 @@
 //! To get started run the following commands to add the required dependencies to your `Cargo.toml`:
 //!
 //! ```sh
-//! cargo add tauri@2.13 specta@=2.0.0-rc.28 specta-typescript@0.0.15
+//! cargo add tauri@2.13 specta@=2.0.0-rc.29 specta-typescript@0.0.16
 //! # `javascript` for JSDoc, `typescript` for Typescript
-//! cargo add tauri-specta@=2.0.0-rc.29 --features derive,typescript,javascript
+//! cargo add tauri-specta@=2.0.0-rc.30 --features derive,typescript,javascript
 //! ```
 //!
 //! <section class="warning">
@@ -80,12 +80,12 @@
 //! [dependencies]
 //! tauri = "=3.0.0-alpha.6"
 //! tauri-runtime-wry = "=3.0.0-alpha.6"
-//! tauri-specta = { version = "=2.0.0-rc.29", default-features = false, features = [
+//! tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = [
 //!     "derive",
 //!     "typescript",
 //! ] }
 //! # Same treatment if you use it: `default-features = false`.
-//! tauri-specta-query = { version = "=2.0.0-rc.29", default-features = false }
+//! tauri-specta-query = { version = "=2.0.0-rc.30", default-features = false }
 //!
 //! [build-dependencies]
 //! tauri-build = "=3.0.0-alpha.4"

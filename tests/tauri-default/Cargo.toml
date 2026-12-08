@@ -12,14 +12,6 @@ publish = false
 [dependencies]
 tauri-specta = { path = "../..", features = ["derive", "typescript"] }
 tauri-specta-query = { path = "../../crates/tauri-specta-query" }
-specta = { version = "=2.0.0-rc.28", features = ["derive"] }
-specta-typescript = "0.0.15"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "0.0.16"
 serde = { version = "1", features = ["derive"] }
-
-[patch.crates-io]
-# Unreleased specta, matching the root workspace's pin so the v2 and v3
-# bindings stay byte-identical.
-specta = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }

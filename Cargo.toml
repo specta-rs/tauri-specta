@@ -1,7 +1,7 @@
 [package]
 name = "tauri-specta"
 description = "Completely typesafe Tauri commands"
-version = "2.0.0-rc.29"
+version = "2.0.0-rc.30"
 authors = ["Oscar Beaumont <oscar@otbeaumont.me>"]
 edition = "2024"
 license = "MIT"
@@ -36,7 +36,7 @@ workspace = true
 # Public
 specta.workspace = true
 specta-typescript = { workspace = true, optional = true }
-tauri-specta-macros = { version = "=2.0.0-rc.29", path = "./macros" }
+tauri-specta-macros = { version = "=2.0.0-rc.30", path = "./macros" }
 tauri-specta-pin = { version = "0.1.0", optional = true, path = "./crates/tauri-specta-pin" }
 serde = "1"
 serde_json = "1"
@@ -93,15 +93,7 @@ panic_in_result_fn = { level = "warn", priority = -1 }
 tauri = { version = ">=2.13, <3.0.0-beta", default-features = false }
 tauri-build = { version = "2" }
 tauri-plugin = { version = "2" }
-specta = { version = "=2.0.0-rc.28", features = ["derive"] }
-specta-typescript = { version = "0.0.15" }
-specta-serde = { version = "0.0.15" }
-specta-util = { version = "0.0.15" }
-
-[patch.crates-io]
-# Unreleased specta main, for its export performance work.
-specta = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-util = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = { version = "0.0.16" }
+specta-serde = { version = "0.0.16" }
+specta-util = { version = "0.0.16" }

@@ -62,7 +62,7 @@ the Tauri v3 dependency yourself.
 # Default (recommended): Tauri v2.
 [dependencies]
 tauri = "2"
-tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 ```
 
 ```toml
@@ -70,12 +70,12 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 [dependencies]
 tauri = "=3.0.0-alpha.6"
 tauri-runtime-wry = "=3.0.0-alpha.6"
-tauri-specta = { version = "=2.0.0-rc.29", default-features = false, features = [
+tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = [
     "derive",
     "typescript",
 ] }
 # Same treatment if you use it:
-tauri-specta-query = { version = "=2.0.0-rc.29", default-features = false }
+tauri-specta-query = { version = "=2.0.0-rc.30", default-features = false }
 
 [build-dependencies]
 tauri-build = "=3.0.0-alpha.4"

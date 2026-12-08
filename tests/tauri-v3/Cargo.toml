@@ -14,8 +14,8 @@ tauri = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c98
 # Disabling default features drops the v2 pin; the Tauri v3 dependency above decides.
 tauri-specta = { path = "../..", default-features = false, features = ["derive", "typescript", "javascript"] }
 tauri-specta-query = { path = "../../crates/tauri-specta-query", default-features = false }
-specta = { version = "=2.0.0-rc.28", features = ["derive"] }
-specta-typescript = "0.0.15"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "0.0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -23,10 +23,3 @@ serde_json = "1"
 tauri = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 tauri-macros = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
 tauri-codegen = { git = "https://github.com/tauri-apps/tauri", rev = "c0735397adc5c32c987e61a944d461d9354d3530" }
-
-# Unreleased specta, matching the root workspace's pin so the v2 and v3
-# bindings stay byte-identical.
-specta = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-macros = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-serde = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }
-specta-typescript = { git = "https://github.com/specta-rs/specta", rev = "74cadc5d48ae63d96b0983d3daf43f522cd4d080" }

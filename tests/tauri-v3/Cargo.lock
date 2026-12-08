@@ -2002,8 +2002,9 @@ dependencies = [
 
 [[package]]
 name = "specta"
-version = "2.0.0-rc.28"
-source = "git+https://github.com/specta-rs/specta?rev=74cadc5d48ae63d96b0983d3daf43f522cd4d080#74cadc5d48ae63d96b0983d3daf43f522cd4d080"
+version = "2.0.0-rc.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a5773a351e1d62c132d5038dc941320d588febbb94c19047d606b2f8c228723"
 dependencies = [
  "rustc_version",
  "specta-macros",
@@ -2011,8 +2012,9 @@ dependencies = [
 
 [[package]]
 name = "specta-macros"
-version = "2.0.0-rc.28"
-source = "git+https://github.com/specta-rs/specta?rev=74cadc5d48ae63d96b0983d3daf43f522cd4d080#74cadc5d48ae63d96b0983d3daf43f522cd4d080"
+version = "2.0.0-rc.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f48f3dd94cd7753bbab47bb34d7e3b66899c1c43ec120f4a6a5479ec60c65fff"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2021,16 +2023,18 @@ dependencies = [
 
 [[package]]
 name = "specta-serde"
-version = "0.0.15"
-source = "git+https://github.com/specta-rs/specta?rev=74cadc5d48ae63d96b0983d3daf43f522cd4d080#74cadc5d48ae63d96b0983d3daf43f522cd4d080"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7243b1239aecc91cea5ca51b414bd10fe140bd32a2a6a60bcff350ce42683cff"
 dependencies = [
  "specta",
 ]
 
 [[package]]
 name = "specta-typescript"
-version = "0.0.15"
-source = "git+https://github.com/specta-rs/specta?rev=74cadc5d48ae63d96b0983d3daf43f522cd4d080#74cadc5d48ae63d96b0983d3daf43f522cd4d080"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35714ece1d98b1d2adbda5ff3ed62c42a51e6ff187d27af6a4367c4c00d197cb"
 dependencies = [
  "specta",
 ]
@@ -2252,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta"
-version = "2.0.0-rc.29"
+version = "2.0.0-rc.30"
 dependencies = [
  "heck",
  "serde",
@@ -2267,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta-macros"
-version = "2.0.0-rc.29"
+version = "2.0.0-rc.30"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2277,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta-query"
-version = "2.0.0-rc.29"
+version = "2.0.0-rc.30"
 dependencies = [
  "heck",
  "serde",

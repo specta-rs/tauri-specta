@@ -15,10 +15,10 @@
 //!
 //! ```toml
 //! # Default: stable Tauri v2, even with no other Tauri dependency.
-//! tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+//! tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 //!
 //! # Tauri v3 prerelease: drop the pin and select the major yourself.
-//! tauri-specta = { version = "=2.0.0-rc.29", default-features = false, features = ["derive", "typescript"] }
+//! tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = ["derive", "typescript"] }
 //! tauri = "=3.0.0-alpha.6"
 //! ```
 //!
