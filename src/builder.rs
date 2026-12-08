@@ -149,16 +149,14 @@ impl TypeRegistration {
                 }
             }
             Self::Events(events) => {
-                cfg.events = events
-                    .events
-                    .iter()
-                    .map(|(name, registration)| {
+                cfg.events.clear();
+                cfg.events
+                    .extend(events.events.iter().map(|(name, registration)| {
                         (
                             *name,
                             (registration.type_id, (registration.build)(&mut cfg.types)),
                         )
-                    })
-                    .collect();
+                    }));
                 cfg.duplicate_events.clone_from(&events.duplicates);
             }
             Self::ExplicitType(register) => register(&mut cfg.types),
