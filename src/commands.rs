@@ -158,16 +158,12 @@ pub trait CommandSignature<TMarker> {
     note = "`State`, `AppHandle`, `Window`, `Webview`, `WebviewWindow`, `CommandScope` and `GlobalScope` are injected by Tauri and are not sent from the frontend"
 )]
 pub trait CommandArguments<TMarker> {
-    /// Resolve every argument in declaration order, pushing the ones the frontend sends.
+    /// Resolve every argument in declaration order, returning the ones the frontend sends.
     ///
     /// `names` holds Tauri's IPC key for each argument, injected ones included, so it is
     /// zipped positionally. Types are still resolved for every argument, in declaration
     /// order, so the collected `Types` stays identical to the command signature order.
-    fn push_arguments(
-        names: &'static [&'static str],
-        types: &mut Types,
-        args: &mut Vec<CommandArg>,
-    );
+    fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg>;
 }
 
 /// A single command argument.
@@ -367,11 +363,9 @@ fn command_from_parts(
 macro_rules! impl_command_signature {
     () => {
         impl CommandArguments<()> for () {
-            fn push_arguments(
-                _: &'static [&'static str],
-                _: &mut Types,
-                _: &mut Vec<CommandArg>,
-            ) {
+            fn push_arguments(_: &'static [&'static str], _: &mut Types) -> Vec<CommandArg> {
+                // A unit signature has no arguments, so the empty vector never allocates.
+                Vec::new()
             }
         }
 
@@ -395,8 +389,7 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                // A unit signature has no arguments, so the empty vector never allocates.
-                let args = Vec::new();
+                let args = Self::Args::push_arguments(metadata.arguments, types);
                 let result = Self::Result::to_datatype(types);
                 command_from_parts(metadata, accessor, args, result)
             }
@@ -407,20 +400,21 @@ macro_rules! impl_command_signature {
         where
             $($ty: CommandArgument<$marker>,)+
         {
-            fn push_arguments(
-                names: &'static [&'static str],
-                types: &mut Types,
-                args: &mut Vec<CommandArg>,
-            ) {
+            fn push_arguments(names: &'static [&'static str], types: &mut Types) -> Vec<CommandArg> {
                 let mut names = names.iter().copied();
+                let mut args = Vec::with_capacity(names.len());
                 $(
                     // Resolving registers the type, so every argument is resolved even if
                     // `names` runs out; only the arguments Tauri names can be pushed.
                     let ty = $ty::to_datatype(types);
                     if let Some(name) = names.next() {
-                        push_argument(args, name, ty, types);
+                        push_argument(&mut args, name, ty, types);
                     }
                 )+
+                // A skipped injected or wildcard argument leaves the reservation short.
+                // Drop the spare slots so the builder does not retain them forever.
+                args.shrink_to_fit();
+                args
             }
         }
 
@@ -445,14 +439,8 @@ macro_rules! impl_command_signature {
                 Self::Result: CommandResult<Self::ResultMarker>,
             {
                 let _ = self;
-                // `metadata.arguments` lists every argument including injected ones,
-                // so its length is the exact capacity when none are skipped.
-                let mut args = Vec::with_capacity(metadata.arguments.len());
-                Self::Args::push_arguments(metadata.arguments, types, &mut args);
+                let args = Self::Args::push_arguments(metadata.arguments, types);
                 let result = Self::Result::to_datatype(types);
-                // A skipped injected or wildcard argument leaves the reservation short.
-                // Drop the spare slots so the builder does not retain them forever.
-                args.shrink_to_fit();
                 command_from_parts(metadata, accessor, args, result)
             }
         }
