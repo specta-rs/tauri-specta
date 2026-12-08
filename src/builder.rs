@@ -3,7 +3,10 @@ use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
     event::{DuplicateEvent, EventRegistryMeta},
-    name::{invalid_plugin_name, is_valid_tauri_event_name, resolve_tauri_event_name},
+    name::{
+        invalid_plugin_name, is_reserved_tauri_event_name, is_valid_tauri_event_name,
+        resolve_tauri_event_name,
+    },
 };
 use serde::Serialize;
 use specta::{Type, Types, datatype::Reference};
@@ -289,6 +292,20 @@ pub enum MountEventsError {
         "Event '{event}' would mount as '{resolved}', which is not a valid Tauri event name. Tauri only accepts alphanumeric characters, '-', '/', ':' and '_', so change the event's `#[tauri_specta(event_name = ...)]` or the plugin name."
     )]
     InvalidEventName {
+        /// The event's own name, before the plugin namespace.
+        event: &'static str,
+        /// The name the event would be mounted under.
+        resolved: String,
+    },
+    /// An event resolves into Tauri's reserved `tauri://` namespace.
+    ///
+    /// Tauri emits its own lifecycle and drag-and-drop events there with payloads of its
+    /// own. A listener for the user event would receive one of those payloads instead, and
+    /// the typed event's deserialization panics.
+    #[error(
+        "Event '{event}' would mount as '{resolved}', which is in Tauri's reserved 'tauri://' namespace. Tauri emits its own events there, so a listener would receive another payload and fail to deserialize it. Change the event's `#[tauri_specta(event_name = ...)]`."
+    )]
+    ReservedEventName {
         /// The event's own name, before the plugin namespace.
         event: &'static str,
         /// The name the event would be mounted under.
@@ -645,6 +662,15 @@ impl<R: Runtime> Builder<R> {
             .and_then(|plugin| invalid_plugin_name(plugin).map(|reason| (plugin, reason)))
     }
 
+    /// The first event that resolves into Tauri's reserved `tauri://` namespace.
+    fn first_reserved_event_name(&self) -> Option<(&'static str, String)> {
+        let plugin_name = self.cfg.plugin_name;
+        self.cfg.events.keys().find_map(|&event| {
+            let resolved = resolve_tauri_event_name(plugin_name, event);
+            is_reserved_tauri_event_name(&resolved).then(|| (event, resolved.into_owned()))
+        })
+    }
+
     /// The first event whose resolved Tauri name is not one Tauri accepts.
     fn first_invalid_event_name(&self) -> Option<(&'static str, String)> {
         let plugin_name = self.cfg.plugin_name;
@@ -683,6 +709,8 @@ impl<R: Runtime> Builder<R> {
     ///   the types could ever be reached;
     /// - an event's resolved name is not one Tauri accepts (alphanumeric characters, `-`,
     ///   `/`, `:` and `_`), which otherwise fails later at `emit` or `listen`;
+    /// - an event resolves into Tauri's reserved `tauri://` namespace, where a listener
+    ///   would receive one of Tauri's own payloads and fail to deserialize it;
     /// - an event type is already mounted under a different namespace on this app, which
     ///   would make its Rust and generated accessors disagree about the Tauri name.
     ///
@@ -724,6 +752,10 @@ impl<R: Runtime> Builder<R> {
             return Err(MountEventsError::InvalidEventName { event, resolved });
         }
 
+        if let Some((event, resolved)) = self.first_reserved_event_name() {
+            return Err(MountEventsError::ReservedEventName { event, resolved });
+        }
+
         let plugin_name = self.cfg.plugin_name;
         let registry = EventRegistry::get_or_manage(handle);
         let mut map = registry.0.write().expect("Failed to lock EventRegistry");
@@ -763,7 +795,8 @@ impl<R: Runtime> Builder<R> {
     /// Returns an error from `language` when it cannot write the bindings. The export also
     /// fails before `language.export` runs when the builder recorded something the bindings
     /// cannot describe: an invalid plugin name, a duplicate event name, an event name
-    /// Tauri cannot use, or a constant whose value could not be serialized.
+    /// Tauri cannot use, an event in Tauri's reserved `tauri://` namespace, or a constant
+    /// whose value could not be serialized.
     ///
     /// # Example
     /// ```rust,no_run
@@ -810,6 +843,16 @@ impl<R: Runtime> Builder<R> {
                 io::ErrorKind::InvalidInput,
                 format!(
                     "event '{event}' would export as '{resolved}', which is not a valid Tauri event name. Tauri only accepts alphanumeric characters, '-', '/', ':' and '_', so change the event's `#[tauri_specta(event_name = ...)]` or the plugin name."
+                ),
+            )
+            .into());
+        }
+
+        if let Some((event, resolved)) = self.first_reserved_event_name() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "event '{event}' would export as '{resolved}', which is in Tauri's reserved 'tauri://' namespace. Tauri emits its own events there, so a listener would receive another payload. Change the event's `#[tauri_specta(event_name = ...)]`."
                 ),
             )
             .into());

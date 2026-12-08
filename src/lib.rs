@@ -425,6 +425,11 @@
 //! Event names and payloads mirror Tauri 2.12, and an event Tauri adds later won't
 //! appear until Tauri Specta is updated.
 //!
+//! The `tauri://` namespace belongs to Tauri, so export and
+//! [`Builder::mount_events`] reject a user event whose resolved name lands in it. A
+//! listener would otherwise receive Tauri's payload for that name and fail to
+//! deserialize it as the user type.
+//!
 //! ## Testing
 //!
 //! [`Builder::mocks`] exports a typed mock helper alongside your bindings, so a frontend

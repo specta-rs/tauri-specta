@@ -345,6 +345,33 @@ fn export_rejects_an_empty_plugin_name() {
     assert!(error.to_string().contains("empty"), "{error}");
 }
 
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "tauri://resize")]
+struct ReservedName(u32);
+
+#[test]
+fn rejects_a_user_event_in_tauris_reserved_namespace() {
+    let app = tauri::test::mock_app();
+    let reserved = Builder::new().events(collect_events![ReservedName]);
+
+    let error = reserved
+        .mount_events(&app)
+        .expect_err("a user event must not shadow Tauri's built-in tauri:// events");
+    let message = error.to_string();
+    assert!(message.contains("'tauri://resize'"), "{message}");
+    assert!(message.contains("reserved"), "{message}");
+}
+
+#[test]
+fn export_rejects_a_user_event_in_tauris_reserved_namespace() {
+    let builder = Builder::<MockRuntime>::new().events(collect_events![ReservedName]);
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("Tauri's built-in events already own the tauri:// namespace");
+    assert!(error.to_string().contains("'tauri://resize'"), "{error}");
+}
+
 #[test]
 fn rejects_a_plugin_name_tauri_cannot_use() {
     let app = tauri::test::mock_app();

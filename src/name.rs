@@ -29,6 +29,15 @@ pub(crate) fn invalid_plugin_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `name` is in the namespace Tauri reserves for its own events.
+///
+/// Tauri emits window and webview lifecycle events and file drag-and-drop events as
+/// `tauri://...` with payloads of its own. A user event that resolves to one of those
+/// names would share the wire name, so a typed listener would receive Tauri's payload.
+pub(crate) fn is_reserved_tauri_event_name(name: &str) -> bool {
+    name.starts_with("tauri://")
+}
+
 /// Whether Tauri accepts `name` as an event name.
 ///
 /// Tauri's event system only accepts alphanumeric characters, `-`, `/`, `:` and
@@ -113,6 +122,14 @@ mod tests {
 
         for name in ["my event", "my.event", "r#type", "event?"] {
             assert!(!is_valid_tauri_event_name(name), "{name}");
+        }
+
+        for name in ["tauri://resize", "tauri://drag-drop"] {
+            assert!(is_reserved_tauri_event_name(name), "{name}");
+        }
+
+        for name in ["resize", "tauri:resize", "my-tauri://resize"] {
+            assert!(!is_reserved_tauri_event_name(name), "{name}");
         }
 
         // Tauri's rule is a per-character check, so an empty name passes it.
