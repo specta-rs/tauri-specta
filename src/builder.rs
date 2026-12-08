@@ -3,7 +3,7 @@ use std::{any::TypeId, borrow::Cow, collections::BTreeMap, fmt, io, path::Path};
 use crate::{
     Casing, Command, Commands, EventRegistry, Events, LanguageExt,
     event::{DuplicateEvent, EventRegistryMeta},
-    name::{is_valid_tauri_event_name, resolve_tauri_event_name},
+    name::{invalid_plugin_name, is_valid_tauri_event_name, resolve_tauri_event_name},
 };
 use serde::Serialize;
 use specta::{Type, Types, datatype::Reference};
@@ -267,6 +267,20 @@ impl<R: Runtime> Clone for Builder<R> {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MountEventsError {
+    /// The builder's plugin name cannot namespace its commands or events.
+    ///
+    /// A plugin command is addressed as `plugin:<name>|<command>`, and Tauri splits the
+    /// name at the first `|`. An invalid name makes every command this builder exports
+    /// impossible to invoke, whether or not the builder also collects events.
+    #[error(
+        "Plugin name '{plugin}' is not valid because {reason}. Commands generated with it could never be invoked."
+    )]
+    InvalidPluginName {
+        /// The configured plugin name.
+        plugin: &'static str,
+        /// Why Tauri cannot route with it.
+        reason: &'static str,
+    },
     /// An event resolves to a name Tauri does not accept.
     ///
     /// Tauri only checks this when the event is first used, where `emit` returns an error
@@ -343,9 +357,23 @@ impl<R: Runtime> Builder<R> {
         self
     }
 
-    /// Set the name of the current plugin name.
+    /// Set the name of the current plugin.
     ///
     /// This is used to ensure the generated bindings correctly reference the plugin.
+    ///
+    /// Tauri addresses a plugin command as `plugin:<name>|<command>` and an event as
+    /// `plugin:<name>:<event>`. A name that is empty, or that contains the `|` Tauri
+    /// splits the command form on, can never route. [`Builder::export`] and
+    /// [`Builder::mount_events`] reject such a name whether or not the builder collects
+    /// events.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use tauri_specta::Builder;
+    ///
+    /// let builder = Builder::<tauri::Wry>::new().plugin_name("sample");
+    /// ```
     pub fn plugin_name(mut self, plugin_name: &'static str) -> Self {
         self.cfg.plugin_name = Some(plugin_name);
         self
@@ -610,6 +638,13 @@ impl<R: Runtime> Builder<R> {
         move |invoke| commands(invoke)
     }
 
+    /// The plugin name and why Tauri cannot route with it, if it cannot.
+    fn first_invalid_plugin_name(&self) -> Option<(&'static str, &'static str)> {
+        self.cfg
+            .plugin_name
+            .and_then(|plugin| invalid_plugin_name(plugin).map(|reason| (plugin, reason)))
+    }
+
     /// The first event whose resolved Tauri name is not one Tauri accepts.
     fn first_invalid_event_name(&self) -> Option<(&'static str, String)> {
         let plugin_name = self.cfg.plugin_name;
@@ -642,6 +677,8 @@ impl<R: Runtime> Builder<R> {
     ///
     /// Returns an error, without registering any event from this builder, when:
     ///
+    /// - the builder's plugin name is empty or contains `|`, so Tauri could not route the
+    ///   commands it namespaces;
     /// - an event name is registered more than once in one collection, where only one of
     ///   the types could ever be reached;
     /// - an event's resolved name is not one Tauri accepts (alphanumeric characters, `-`,
@@ -668,6 +705,10 @@ impl<R: Runtime> Builder<R> {
     ///     .expect("error while running tauri application");
     /// ```
     pub fn mount_events(&self, handle: &impl Manager<R>) -> Result<(), MountEventsError> {
+        if let Some((plugin, reason)) = self.first_invalid_plugin_name() {
+            return Err(MountEventsError::InvalidPluginName { plugin, reason });
+        }
+
         if let Some(duplicate) = self.cfg.duplicate_events.first() {
             return Err(MountEventsError::DuplicateEventName {
                 event: duplicate.name,
@@ -721,8 +762,8 @@ impl<R: Runtime> Builder<R> {
     ///
     /// Returns an error from `language` when it cannot write the bindings. The export also
     /// fails before `language.export` runs when the builder recorded something the bindings
-    /// cannot describe: a duplicate event name, an event name Tauri cannot use, or a
-    /// constant whose value could not be serialized.
+    /// cannot describe: an invalid plugin name, a duplicate event name, an event name
+    /// Tauri cannot use, or a constant whose value could not be serialized.
     ///
     /// # Example
     /// ```rust,no_run
@@ -743,6 +784,16 @@ impl<R: Runtime> Builder<R> {
         language: L,
         path: impl AsRef<Path>,
     ) -> Result<(), L::Error> {
+        if let Some((plugin, reason)) = self.first_invalid_plugin_name() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "plugin name '{plugin}' is not valid because {reason}. Commands generated with it could never be invoked."
+                ),
+            )
+            .into());
+        }
+
         if let Some(duplicate) = self.cfg.duplicate_events.first() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

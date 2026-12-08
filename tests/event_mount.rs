@@ -311,6 +311,41 @@ fn rejects_an_event_name_tauri_cannot_use() {
 }
 
 #[test]
+fn export_rejects_a_plugin_name_tauri_cannot_route_without_events() {
+    // The plugin name only namespaces commands here; with no events to resolve there is
+    // nothing else to notice that Tauri splits the invoke string at the first '|'.
+    let builder = Builder::<MockRuntime>::new().plugin_name("a|b");
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("a plugin name containing '|' cannot namespace a command");
+    let message = error.to_string();
+    assert!(message.contains("'a|b'"), "{message}");
+    assert!(message.contains("plugin:"), "{message}");
+}
+
+#[test]
+fn mount_rejects_a_plugin_name_tauri_cannot_route_without_events() {
+    let app = tauri::test::mock_app();
+    let invalid = Builder::new().plugin_name("a|b");
+
+    let error = invalid
+        .mount_events(&app)
+        .expect_err("a plugin name containing '|' cannot namespace a command");
+    assert!(error.to_string().contains("'a|b'"), "{error}");
+}
+
+#[test]
+fn export_rejects_an_empty_plugin_name() {
+    let builder = Builder::<MockRuntime>::new().plugin_name("");
+
+    let error = builder
+        .export(NoopExporter, "bindings.ts")
+        .expect_err("an empty plugin name leaves no plugin to route to");
+    assert!(error.to_string().contains("empty"), "{error}");
+}
+
+#[test]
 fn rejects_a_plugin_name_tauri_cannot_use() {
     let app = tauri::test::mock_app();
     let invalid = Builder::new()

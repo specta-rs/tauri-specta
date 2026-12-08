@@ -14,6 +14,21 @@ pub(crate) fn resolve_tauri_event_name<'a>(
     resolve_tauri_name(plugin_name, name, TauriNameType::Event)
 }
 
+/// Why Tauri cannot route a command from a plugin named `name`, if it cannot.
+///
+/// A plugin command is addressed as `plugin:<name>|<command>`, and Tauri splits that at
+/// the first `|` to find the plugin. A name containing one would route to a different
+/// plugin, and an empty name would route to no plugin at all.
+pub(crate) fn invalid_plugin_name(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("it must not be empty")
+    } else if name.contains('|') {
+        Some("Tauri splits `plugin:<name>|<command>` at the first '|', so it must not contain one")
+    } else {
+        None
+    }
+}
+
 /// Whether Tauri accepts `name` as an event name.
 ///
 /// Tauri's event system only accepts alphanumeric characters, `-`, `/`, `:` and
@@ -72,6 +87,16 @@ mod tests {
             resolve_tauri_event_name(Some("my_plugin"), "my_event"),
             "plugin:my_plugin:my_event"
         );
+    }
+
+    #[test]
+    fn tauri_plugin_names() {
+        for name in ["sample", "tauri-plugin-sample", "a:b", "not a plugin"] {
+            assert_eq!(invalid_plugin_name(name), None, "{name}");
+        }
+
+        assert!(invalid_plugin_name("").is_some());
+        assert!(invalid_plugin_name("a|b").is_some());
     }
 
     #[test]
