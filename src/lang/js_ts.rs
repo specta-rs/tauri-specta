@@ -2971,6 +2971,9 @@ fn render_reference_dt(
 
 const RESERVED_NDT_NAMES: &[&str] = &[
     "Channel",
+    // A type alias shadows the global of the same name for the whole module, and the
+    // runtime's types use `Promise` in both exporters.
+    "Promise",
     "__TAURI_EVENT",
     "__TAURI_INVOKE",
     "tauriEvents",
@@ -2995,9 +2998,15 @@ const RESERVED_NDT_NAMES_MOCKS_ONLY: &[&str] = &[
 /// must not fail over a name it never emits).
 const RESERVED_NDT_NAMES_TS_ONLY: &[&str] = &["EventEmit", "EventEmitTo"];
 
+/// Names only the JSDoc runtime's type annotations use. A TypeScript type alias does not
+/// shadow a bare generic from `@type {ReturnType<...>}`, and the TypeScript runtime never
+/// names `ReturnType`.
+const RESERVED_NDT_NAMES_JSDOC_ONLY: &[&str] = &["ReturnType"];
+
 fn is_reserved_ndt_name(name: &str, jsdoc: bool, mocks: bool) -> bool {
     RESERVED_NDT_NAMES.contains(&name)
         || (!jsdoc && RESERVED_NDT_NAMES_TS_ONLY.contains(&name))
+        || (jsdoc && RESERVED_NDT_NAMES_JSDOC_ONLY.contains(&name))
         || (mocks && RESERVED_NDT_NAMES_MOCKS_ONLY.contains(&name))
 }
 
@@ -3435,6 +3444,23 @@ mod tests {
         }
     }
 
+    /// User types named after globals the generated runtime names in a type position.
+    mod global_names {
+        use super::*;
+
+        #[derive(Serialize, Deserialize, Type)]
+        #[allow(dead_code)]
+        pub struct Promise {
+            value: String,
+        }
+
+        #[derive(Serialize, Deserialize, Type)]
+        #[allow(dead_code)]
+        pub struct ReturnType {
+            value: String,
+        }
+    }
+
     /// A user type named after something the built-in events runtime declares.
     mod builtin_event_names {
         use super::*;
@@ -3846,6 +3872,47 @@ mod tests {
         );
 
         fs::remove_dir_all(output_dir).expect("failed to remove test output directory");
+    }
+
+    #[test]
+    fn types_named_after_globals_the_runtime_uses_are_rejected() {
+        let dir = constant_test_dir("global-type-names");
+
+        // Both runtimes return `Promise`s, so a type alias of that name shadows the
+        // global and every return type in the file stops being generic.
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::Promise>()
+            .export(Typescript::default(), dir.join("promise.ts"))
+            .expect_err("a type named Promise shadows the runtime's return type");
+        assert!(
+            error.to_string().contains("User defined type 'Promise'"),
+            "{error}"
+        );
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::Promise>()
+            .export(JSDoc::default(), dir.join("promise.js"))
+            .expect_err("a type named Promise shadows the JSDoc return type");
+        assert!(
+            error.to_string().contains("User defined type 'Promise'"),
+            "{error}"
+        );
+
+        // `ReturnType` is only named by the JSDoc event annotations, so the TypeScript
+        // export can still declare a type with that name.
+        Builder::<tauri::Wry>::new()
+            .typ::<global_names::ReturnType>()
+            .export(Typescript::default(), dir.join("return-type.ts"))
+            .expect("the TypeScript runtime does not name ReturnType");
+        let error = Builder::<tauri::Wry>::new()
+            .typ::<global_names::ReturnType>()
+            .export(JSDoc::default(), dir.join("return-type.js"))
+            .expect_err("a type named ReturnType shadows the JSDoc event annotation");
+        assert!(
+            error.to_string().contains("User defined type 'ReturnType'"),
+            "{error}"
+        );
+
+        fs::remove_dir_all(dir).expect("failed to remove test output directory");
     }
 
     #[allow(deprecated)]
