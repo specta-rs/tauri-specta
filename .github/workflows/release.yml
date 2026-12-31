@@ -99,20 +99,31 @@ jobs:
       # crate is visible, so the dependents resolve the crate published before
       # them: `tauri-specta` depends on `tauri-specta-macros` and
       # `tauri-specta-pin`, and `tauri-specta-query` depends on `tauri-specta`.
-      - name: Publish tauri-specta-macros
-        run: cargo publish -p tauri-specta-macros
+      # Publishing an existing version fails, so check the index first: a retried
+      # release only publishes crates which are not already live.
+      - name: Publish tauri-specta-macros if its version is new
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "tauri-specta-macros") | .version')"
+          if curl --fail --silent --show-error \
+            -H "User-Agent: specta-rs-release" --output /dev/null \
+            "https://crates.io/api/v1/crates/tauri-specta-macros/$version"; then
+            echo "tauri-specta-macros $version is already published; skipping"
+          else
+            cargo publish -p tauri-specta-macros
+          fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
       # The pin is versioned independently, so most releases leave it untouched.
-      # Publishing an existing version fails, so check the index first and only
-      # release it when its manifest version is new.
       - name: Publish tauri-specta-pin if its version is new
         run: |
           set -euo pipefail
           version="$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "tauri-specta-pin") | .version')"
-          if curl --fail --silent --show-error --output /dev/null \
+          if curl --fail --silent --show-error \
+            -H "User-Agent: specta-rs-release" --output /dev/null \
             "https://crates.io/api/v1/crates/tauri-specta-pin/$version"; then
             echo "tauri-specta-pin $version is already published; skipping"
           else
@@ -121,13 +132,33 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
-      - name: Publish tauri-specta
-        run: cargo publish -p tauri-specta
+      - name: Publish tauri-specta if its version is new
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "tauri-specta") | .version')"
+          if curl --fail --silent --show-error \
+            -H "User-Agent: specta-rs-release" --output /dev/null \
+            "https://crates.io/api/v1/crates/tauri-specta/$version"; then
+            echo "tauri-specta $version is already published; skipping"
+          else
+            cargo publish -p tauri-specta
+          fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
-      - name: Publish tauri-specta-query
-        run: cargo publish -p tauri-specta-query
+      - name: Publish tauri-specta-query if its version is new
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "tauri-specta-query") | .version')"
+          if curl --fail --silent --show-error \
+            -H "User-Agent: specta-rs-release" --output /dev/null \
+            "https://crates.io/api/v1/crates/tauri-specta-query/$version"; then
+            echo "tauri-specta-query $version is already published; skipping"
+          else
+            cargo publish -p tauri-specta-query
+          fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
