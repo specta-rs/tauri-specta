@@ -20,7 +20,7 @@ First you will need to choose a version:
 |           | Tauri v1 | Tauri v2 | Tauri v3 |
 | --------- | -------- | -------- | -------- |
 | Specta v1 | Tauri Specta v1 [docs](https://docs.rs/tauri-specta/%5E1.0.2/tauri_specta/index.html) | Unsupported | Unsupported |
-| Specta v2 | Unsupported | Tauri Specta v2 [docs](https://docs.rs/tauri-specta/^2.0.0-rc.21/tauri_specta/index.html) | Experimental: 3.0.0-alpha.6 |
+| Specta v2 | Unsupported | Tauri Specta v2 [docs](https://docs.rs/tauri-specta/^2.0.0/tauri_specta/index.html) | Experimental: 3.0.0-alpha.6 |
 
 Tauri Specta v2 also comes with support for generating types for events.
 
@@ -62,7 +62,7 @@ the Tauri v3 dependency yourself.
 # Default (recommended): Tauri v2.
 [dependencies]
 tauri = "2"
-tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+tauri-specta = { version = "=2.0.0", features = ["derive", "typescript"] }
 ```
 
 ```toml
@@ -70,12 +70,12 @@ tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 [dependencies]
 tauri = "=3.0.0-alpha.6"
 tauri-runtime-wry = "=3.0.0-alpha.6"
-tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = [
+tauri-specta = { version = "=2.0.0", default-features = false, features = [
     "derive",
     "typescript",
 ] }
 # Same treatment if you use it:
-tauri-specta-query = { version = "=2.0.0-rc.30", default-features = false }
+tauri-specta-query = { version = "=2.0.0", default-features = false }
 
 [build-dependencies]
 tauri-build = "=3.0.0-alpha.4"
@@ -133,8 +133,9 @@ resolution fails rather than mixing the two. Disabling default features without
 adding a Tauri dependency of your own leaves Cargo's highest match in charge,
 which is the v3 prerelease.
 
-V3 requires Rust 1.95+ and v3-compatible Tauri plugins; the v2 examples' build and
-plugin dependencies are not a v3 application template.
+Tauri Specta requires Rust 1.100+ (Specta 2.0.0's MSRV), and v3 requires
+v3-compatible Tauri plugins; the v2 examples' build and plugin dependencies are
+not a v3 application template.
 
 **Known limitations:** published v3 does not yet provide Specta implementations
 for IPC `Request`/`Response`. Semantic channel transforms work with the published

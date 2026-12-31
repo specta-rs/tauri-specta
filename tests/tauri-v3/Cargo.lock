@@ -2002,9 +2002,9 @@ dependencies = [
 
 [[package]]
 name = "specta"
-version = "2.0.0-rc.29"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a5773a351e1d62c132d5038dc941320d588febbb94c19047d606b2f8c228723"
+checksum = "7cb57d61f80110ade88b7d59744684d51ffa01689a6192c5282b8ed6ad79924b"
 dependencies = [
  "rustc_version",
  "specta-macros",
@@ -2012,29 +2012,29 @@ dependencies = [
 
 [[package]]
 name = "specta-macros"
-version = "2.0.0-rc.29"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f48f3dd94cd7753bbab47bb34d7e3b66899c1c43ec120f4a6a5479ec60c65fff"
+checksum = "b6ec1456d3962707ee94df10d89a5b4e8464a4649959acebd79f36e369ddbd38"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "specta-serde"
-version = "0.0.16"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7243b1239aecc91cea5ca51b414bd10fe140bd32a2a6a60bcff350ce42683cff"
+checksum = "6f8d9b3a7b47dd78226871cc04398fb7a59911f566d39c9598d69a3c837950bf"
 dependencies = [
  "specta",
 ]
 
 [[package]]
 name = "specta-typescript"
-version = "0.0.16"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35714ece1d98b1d2adbda5ff3ed62c42a51e6ff187d27af6a4367c4c00d197cb"
+checksum = "0c639cf35a9a1d4897fa734651bc220812d4bf4c865b30d176ba3b5b12bac1ca"
 dependencies = [
  "specta",
 ]
@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta"
-version = "2.0.0-rc.30"
+version = "2.0.0"
 dependencies = [
  "heck",
  "serde",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta-macros"
-version = "2.0.0-rc.30"
+version = "2.0.0"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-specta-query"
-version = "2.0.0-rc.30"
+version = "2.0.0"
 dependencies = [
  "heck",
  "serde",

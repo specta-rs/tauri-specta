@@ -20,8 +20,8 @@ optional dependencies or a version-selection feature cannot bypass that rule.
 
 ## Run
 
-From the repository root, with Rust 1.95+, Node 22, and pnpm 10 (CI includes a
-Linux Rust 1.95.0 job as well as current stable on all three desktop platforms):
+From the repository root, with Rust 1.100+, Node 22, and pnpm 10 (CI includes a
+Linux Rust 1.100.0 job as well as current stable on all three desktop platforms):
 
 ```sh
 cargo test --locked --manifest-path tests/tauri-v3/Cargo.toml

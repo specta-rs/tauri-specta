@@ -4,9 +4,10 @@ description = "Generate typesafe TanStack Query helpers for Tauri Specta command
 # Versioned in lockstep with `tauri-specta` and `tauri-specta-macros`; the
 # `release` workflow requires all three to match the `v*` tag. The pin crate is
 # versioned independently.
-version = "2.0.0-rc.30"
+version = "2.0.0"
 authors = ["Oscar Beaumont <oscar@otbeaumont.me>"]
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 readme = "README.md"
 include = ["/src", "/README.md"]
@@ -29,7 +30,7 @@ tauri.workspace = true
 specta.workspace = true
 serde = "1"
 serde_json = "1"
-tauri-specta = { version = "=2.0.0-rc.30", path = "../..", default-features = false }
+tauri-specta = { version = "=2.0.0", path = "../..", default-features = false }
 
 [dev-dependencies]
 specta-typescript.workspace = true

@@ -1,9 +1,10 @@
 [package]
 name = "tauri-specta"
 description = "Completely typesafe Tauri commands"
-version = "2.0.0-rc.30"
+version = "2.0.0"
 authors = ["Oscar Beaumont <oscar@otbeaumont.me>"]
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 readme = "README.md"
 include = ["/src", "/README.md", "/LICENSE"]
@@ -36,8 +37,8 @@ workspace = true
 # Public
 specta.workspace = true
 specta-typescript = { workspace = true, optional = true }
-tauri-specta-macros = { version = "=2.0.0-rc.30", path = "./macros" }
-tauri-specta-pin = { version = "0.1.0", optional = true, path = "./crates/tauri-specta-pin" }
+tauri-specta-macros = { version = "=2.0.0", path = "./macros" }
+tauri-specta-pin = { version = "0.1.1", optional = true, path = "./crates/tauri-specta-pin" }
 serde = "1"
 serde_json = "1"
 thiserror = "2"
@@ -93,7 +94,7 @@ panic_in_result_fn = { level = "warn", priority = -1 }
 tauri = { version = ">=2.13, <3.0.0-beta", default-features = false }
 tauri-build = { version = "2" }
 tauri-plugin = { version = "2" }
-specta = { version = "=2.0.0-rc.29", features = ["derive"] }
-specta-typescript = { version = "0.0.16" }
-specta-serde = { version = "0.0.16" }
-specta-util = { version = "0.0.16" }
+specta = { version = "=2.0.0", features = ["derive"] }
+specta-typescript = { version = "0.1.0" }
+specta-serde = { version = "0.1.0" }
+specta-util = { version = "0.1.0" }

@@ -15,16 +15,15 @@
 //!
 //! ```toml
 //! # Default: stable Tauri v2, even with no other Tauri dependency.
-//! tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+//! tauri-specta = { version = "=2.0.0", features = ["derive", "typescript"] }
 //!
 //! # Tauri v3 prerelease: drop the pin and select the major yourself.
-//! tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = ["derive", "typescript"] }
+//! tauri-specta = { version = "=2.0.0", default-features = false, features = ["derive", "typescript"] }
 //! tauri = "=3.0.0-alpha.6"
 //! ```
 //!
-//! Use the version of `tauri-specta` you depend on; it is shown here pinned
-//! because Tauri Specta is still a prerelease and Cargo only matches those when
-//! the requirement contains one.
+//! Use the version of `tauri-specta` you depend on; it is shown here pinned to
+//! the current release.
 //!
 //! # Versioning
 //!

@@ -2,20 +2,12 @@
 //!
 //! ## Installation
 //!
-//! <section class="warning">
-//!
-//! Tauri Specta v2 is still in beta, and requires using [Specta v2 beta](https://github.com/specta-rs/specta) until it lands as stable.
-//!
-//! During the beta period, it is really important you use `=` before your Specta version to ensure your project will not break after future updates!
-//!
-//! </section>
-//!
 //! To get started run the following commands to add the required dependencies to your `Cargo.toml`:
 //!
 //! ```sh
-//! cargo add tauri@2.13 specta@=2.0.0-rc.29 specta-typescript@0.0.16
+//! cargo add tauri@2.13 specta@=2.0.0 specta-typescript@0.1.0
 //! # `javascript` for JSDoc, `typescript` for Typescript
-//! cargo add tauri-specta@=2.0.0-rc.30 --features derive,typescript,javascript
+//! cargo add tauri-specta@=2.0.0 --features derive,typescript,javascript
 //! ```
 //!
 //! <section class="warning">
@@ -80,12 +72,12 @@
 //! [dependencies]
 //! tauri = "=3.0.0-alpha.6"
 //! tauri-runtime-wry = "=3.0.0-alpha.6"
-//! tauri-specta = { version = "=2.0.0-rc.30", default-features = false, features = [
+//! tauri-specta = { version = "=2.0.0", default-features = false, features = [
 //!     "derive",
 //!     "typescript",
 //! ] }
 //! # Same treatment if you use it: `default-features = false`.
-//! tauri-specta-query = { version = "=2.0.0-rc.30", default-features = false }
+//! tauri-specta-query = { version = "=2.0.0", default-features = false }
 //!
 //! [build-dependencies]
 //! tauri-build = "=3.0.0-alpha.4"
@@ -153,7 +145,7 @@
 //!
 //! Other v3 differences:
 //!
-//! - Rust 1.95 or newer is required. v2 keeps its lower minimum.
+//! - Rust 1.100 or newer is required.
 //! - `tauri/wry`, `tauri::Wry`, and `tauri::wry` are gone. Use
 //!   `tauri::DynRuntime` (type-erased) or a concrete runtime type, and add a
 //!   runtime crate such as `tauri-runtime-wry`.
